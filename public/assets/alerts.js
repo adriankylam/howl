@@ -338,6 +338,12 @@ export function mountAlerts(el, opts) {
       </section>
       ${sys.length ? `<section class="hw-card"><h3>From your own apps</h3><p class="hw-muted">These send from inside your Workers (Kennel, email), so they have no token.</p>${sys.map(appRow).join('')}</section>` : ''}
       <section class="hw-card hw-doc">
+        <h3>Connecting other apps</h3>
+        <p class="hw-muted">Apps with a built-in Pushover option only talk to Pushover's own server. Most of them can also send to <b>Gotify</b>, <b>ntfy</b> or a <b>webhook</b> at an address you choose, so pick one of those and use the app's Howl token:</p>
+        ${connectList('APP_TOKEN')}
+        <p class="hw-muted hw-small-text">Add <code>?priority=1</code>, <code>?sound=siren</code>, <code>?device=NAME</code> or <code>?user=GROUP_KEY</code> to any of these to change every alert from that app. Apps that can only send email can use an email alias (Settings).</p>
+      </section>
+      <section class="hw-card hw-doc">
         <h3>Sending from a script</h3>
 <pre class="hw-code">curl -s ${esc(ov.api)}/1/messages.json \\
   --form-string "token=APP_TOKEN" \\
@@ -383,10 +389,21 @@ export function mountAlerts(el, opts) {
     </form>`;
   }
 
+  // The ways in for an app (src/compat.js), ready to paste when the token is known.
+  function connectList(token) {
+    const row = (label, value, hint) => `<div class="hw-connect"><span>${label}</span><p class="hw-key"><code>${esc(value)}</code>${token === 'APP_TOKEN' ? '' : `<button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(value)}" aria-label="Copy" title="Copy">${SVG.copy}</button>`}</p>${hint ? `<small class="hw-muted">${hint}</small>` : ''}</div>`;
+    return `<div class="hw-connects">
+      ${row('Gotify', `${ov.api}/gotify`, `Server address. Application token: <code>${esc(token)}</code>`)}
+      ${row('ntfy', `${ov.api}/ntfy/${token}`, 'Server <code>' + esc(ov.api) + '/ntfy</code> and topic = the token. Or any topic, with the token as the access token or password.')}
+      ${row('Webhook', `${ov.api}/hook/${token}`, 'POST any JSON or text. Slack, Discord, Grafana, Alertmanager, Uptime Kuma and GitHub formats are understood.')}
+      ${row('Pushover API', `${ov.api}/1/messages.json`, `For apps that let you change the Pushover address. User key <code>${esc(ov.user_key)}</code>.`)}
+    </div>`;
+  }
+
   function showToken(token, name) {
     const box = document.createElement('div');
     box.className = 'hw-token';
-    box.innerHTML = `<p><b>${esc(name)}'s token</b>: copy it now. Howl keeps only a fingerprint, so it can't be shown again.</p><p class="hw-key"><code>${esc(token)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(token)}" aria-label="Copy the token" title="Copy">${SVG.copy}</button></p>`;
+    box.innerHTML = `<p><b>${esc(name)}'s token</b>: copy it now. Howl keeps only a fingerprint, so it can't be shown again.</p><p class="hw-key"><code>${esc(token)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(token)}" aria-label="Copy the token" title="Copy">${SVG.copy}</button></p><details class="hw-more"><summary>Ready-made addresses for other apps</summary>${connectList(token)}</details>`;
     body.prepend(box);
     box.scrollIntoView({ block: 'nearest' });
   }

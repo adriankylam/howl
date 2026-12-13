@@ -10,6 +10,7 @@
 //   Pager       Durable Object: emergency repeats and the daily clean-up
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { error } from './lib/http.js';
+import { compatApi } from './compat.js';
 import { verifyAccess, signinReason, reasonCode } from './lib/access.js';
 import { ensureSchema } from './db.js';
 import { publicApi } from './papi.js';
@@ -48,6 +49,14 @@ export async function handle(request, env, ctx) {
     const fail = await schemaOr503(env);
     if (fail) return fail;
     return publicApi(request, env, ctx, url);
+  }
+
+  // Gotify, ntfy and webhook ways in for third-party apps (src/compat.js).
+  if (/^\/(gotify|ntfy)(\/|$)|^\/hook\//.test(path)) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { allow: 'GET, POST, PUT, OPTIONS' } });
+    const fail = await schemaOr503(env);
+    if (fail) return fail;
+    return compatApi(request, env, ctx, url);
   }
 
   if (path.startsWith('/i/')) {

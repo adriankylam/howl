@@ -13,7 +13,7 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/1/*", "/i/*"]
+    "run_worker_first": ["/api/*", "/1/*", "/i/*", "/gotify", "/gotify/*", "/ntfy", "/ntfy/*", "/hook/*"]
   },
   // Secrets (dashboard, never here): ACCESS_TEAM, ACCESS_AUD, ALLOWED_EMAIL, optional
   // SERVICE_TOKEN_ID; APNS_KEY (the .p8 text), APNS_KEY_ID, APNS_TEAM_ID.

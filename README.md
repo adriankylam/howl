@@ -48,6 +48,21 @@ Other Workers send over a service binding, with no token:
 await env.HOWL.send({ app: 'Kennel', title: 'kibble is down', message: 'HTTP 522', priority: 1 });
 ```
 
+## Third-party apps
+
+Apps with a built-in Pushover option are locked to api.pushover.net. Most can also send to a
+Gotify or ntfy server or a webhook at an address you choose, so Howl speaks those too
+(`src/compat.js`), with the app's Howl token as the sign-in:
+
+| Way in | Address | Token |
+| --- | --- | --- |
+| Gotify | server `https://howl.adrianlam.com/gotify` | application token |
+| ntfy | server `https://howl.adrianlam.com/ntfy` | topic = token, or token as access token / password |
+| Webhook | `https://howl.adrianlam.com/hook/APP_TOKEN` | in the address |
+
+Webhooks understand Slack, Discord, Grafana, Alertmanager, Uptime Kuma, GitHub and plain
+`{title, message}`. Any of them take `?priority=`, `?sound=`, `?device=` and `?user=`.
+
 ## How it works
 
 - `src/worker.js`: routes; `HowlApp` (Dogear's Alerts tab) and `HowlSend` (other Workers)
@@ -67,11 +82,11 @@ D1 database `howl`. Free plan: Workers, D1, one SQLite Durable Object.
 1. Workers Builds: import this repo as Worker `howl`, add the custom domain
    `howl.adrianlam.com`.
 2. Cloudflare Access: an app for `howl.adrianlam.com` (Adrian only) with **Bypass** for
-   `howl.adrianlam.com/1/*` and `howl.adrianlam.com/i/*`.
+   `howl.adrianlam.com/1/*`, `/i/*`, `/gotify`, `/gotify/*`, `/ntfy`, `/ntfy/*` and `/hook/*`.
 3. Secrets: `ACCESS_TEAM`, `ACCESS_AUD`, `ALLOWED_EMAIL`; Apple push: `APNS_KEY` (the whole
    .p8 file), `APNS_KEY_ID`, `APNS_TEAM_ID`.
-4. Email (optional): Email Routing > custom address `howl@adrianlam.com` > Send to a Worker >
-   `howl`. Turn on subaddressing for the `+` options.
+4. Email (optional): Email Routing > custom address (now `howl@lamaservers.com`, because
+   adrianlam.com mail is Microsoft 365) > Send to a Worker > `howl`. Subaddressing on for `+`.
 
 ## Develop
 

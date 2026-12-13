@@ -7,6 +7,7 @@ import { apnsPayload, clearTokenCache } from '../src/apns.js';
 import { handle, HowlApp, HowlSend } from '../src/worker.js';
 import { parseAddress, textFromEmail, htmlFromEmail, titleFor, pickAlias } from '../src/email.js';
 import { emailSettings } from '../src/owner.js';
+import { fromWebhook, gotifyPriority, ntfyPriority } from '../src/compat.js';
 
 let env, pushes, calls;
 
@@ -311,4 +312,79 @@ test('email to an alias uses its settings', async () => {
   await handleEmail(m3, env, ctx);
   assert.equal(m3.rejected, null);
   assert.equal((await owner('/api/v1/messages')).body.messages[0].priority, -1);
+});
+
+async function raw(path, init = {}) {
+  const res = await handle(local(path, init), env, ctx);
+  return { status: res.status, body: await res.json() };
+}
+const latest = async () => (await owner('/api/v1/messages')).body.messages[0];
+
+test('Gotify-style sending', async () => {
+  const { token } = await setup();
+  assert.equal((await raw('/gotify/message', { method: 'POST', body: JSON.stringify({ message: 'x' }), headers: { 'content-type': 'application/json' } })).status, 401);
+  const r = await raw(`/gotify/message?token=${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Sonarr', message: 'Episode grabbed', priority: 8, extras: { 'client::notification': { click: { url: 'https://x.test/e' } } } }) });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.message, 'Episode grabbed');
+  const m = await latest();
+  assert.deepEqual([m.title, m.priority, m.url, m.app.name], ['Sonarr', 1, 'https://x.test/e', 'Backups']);
+  const f = await raw('/gotify/message', { method: 'POST', headers: { 'x-gotify-key': token }, body: new URLSearchParams({ message: 'form' }) });
+  assert.equal(f.status, 200);
+  assert.equal((await raw('/gotify/message', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}' })).status, 400);
+  assert.deepEqual([0, 2, 5, 9, 10].map(gotifyPriority), [-2, -1, 0, 1, 1]);
+});
+
+test('ntfy-style sending', async () => {
+  const { token } = await setup();
+  let r = await raw('/ntfy/backups', { method: 'POST', body: 'Disk full', headers: { authorization: `Bearer ${token}`, title: 'NAS', priority: 'high', tags: 'warning,disk', click: 'https://nas.test' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.event, 'message');
+  let m = await latest();
+  assert.deepEqual([m.title, m.message, m.priority, m.url], ['NAS', 'Disk full', 1, 'https://nas.test']);
+  // The token as the topic, options in the address.
+  r = await raw(`/ntfy/${token}?title=Hi&priority=2`, { method: 'PUT', body: 'quiet one' });
+  m = await latest();
+  assert.deepEqual([r.status, m.title, m.priority], [200, 'Hi', -1]);
+  // Basic auth with the token as the password, and JSON to the root.
+  r = await raw('/ntfy', { method: 'POST', headers: { authorization: `Basic ${btoa(':' + token)}`, 'content-type': 'application/json' }, body: JSON.stringify({ topic: 'x', message: 'json', title: 'J', priority: 1 }) });
+  m = await latest();
+  assert.deepEqual([r.status, m.title, m.priority], [200, 'J', -2]);
+  // ?auth= is the Authorization header, base64.
+  r = await raw(`/ntfy/x?auth=${btoa(`Bearer ${token}`).replace(/=+$/, '')}`, { method: 'POST', body: 'a' });
+  assert.equal(r.status, 200);
+  assert.equal((await raw('/ntfy/x', { method: 'POST', body: 'a' })).status, 401);
+  // curl -d sends a form type; ntfy still treats the body as the message.
+  await raw(`/ntfy/${token}`, { method: 'POST', body: 'curl body', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  assert.equal((await latest()).message, 'curl body');
+  // A picture as the body.
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+  r = await raw(`/ntfy/${token}`, { method: 'PUT', body: png, headers: { filename: 'cam.png' } });
+  m = await latest();
+  assert.equal(r.status, 200);
+  assert.ok(m.image);
+  assert.equal(m.message, 'Picture: cam.png');
+  assert.deepEqual(['min', 'low', '3', 'high', 'urgent'].map(ntfyPriority), [-2, -1, 0, 1, 1]);
+});
+
+test('webhooks understand common shapes', async () => {
+  const { token } = await setup();
+  const post = (body, headers = {}) => raw(`/hook/${token}`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
+  assert.equal((await post({ text: 'Slack says hi' })).status, 200);
+  assert.equal((await latest()).message, 'Slack says hi');
+  await post({ content: 'Discord', embeds: [{ title: 'Build', description: 'passed' }] });
+  assert.deepEqual([(await latest()).title, (await latest()).message], ['Build', 'Discord\npassed']);
+  await post({ heartbeat: { status: 0, msg: 'timeout' }, monitor: { name: 'Plex', url: 'https://plex.test' }, msg: '[Plex] [🔴 Down] timeout' });
+  let m = await latest();
+  assert.deepEqual([m.title, m.priority, m.url], ['Plex', 1, 'https://plex.test']);
+  await post({ status: 'firing', commonLabels: { alertname: 'DiskFull', severity: 'critical' }, alerts: [{ status: 'firing', annotations: { summary: 'Disk at 95%' } }], externalURL: 'https://am.test' });
+  m = await latest();
+  assert.deepEqual([m.title, m.message, m.priority], ['[FIRING] DiskFull', '• Disk at 95%', 1]);
+  await post({ action: 'opened', pull_request: { title: 'Fix it', html_url: 'https://gh.test/pr/1' }, repository: { full_name: 'a/b' }, sender: { login: 'bob' } }, { 'x-github-event': 'pull_request' });
+  m = await latest();
+  assert.deepEqual([m.title, m.message, m.url], ['a/b: pull request opened', 'Fix it\nby bob', 'https://gh.test/pr/1']);
+  await raw(`/hook/${token}?title=Cron&priority=-1`, { method: 'POST', body: 'backup done' });
+  m = await latest();
+  assert.deepEqual([m.title, m.message, m.priority], ['Cron', 'backup done', -1]);
+  assert.equal((await raw('/hook/nope', { method: 'POST', body: 'x' })).status, 401);
+  assert.deepEqual(fromWebhook({ title: 'T', message: 'M', priority: 1 }).priority, 1);
 });

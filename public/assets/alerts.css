@@ -110,3 +110,7 @@
 .hw-opts { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
 .hw-opts legend { padding: 0; margin-bottom: 4px; font-size: 14px; font-weight: 500; }
 .hw-end { align-self: end; padding-bottom: 8px; }
+.hw-connects { display: grid; gap: 10px; margin: 8px 0; }
+.hw-connect > span { font-weight: 500; font-size: 14px; }
+.hw-connect .hw-key { margin: 2px 0; }
+.hw-connect small { display: block; }
