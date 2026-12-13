@@ -436,6 +436,64 @@ export function mountAlerts(el, opts) {
   }
 
   // ---------------- Settings ----------------
+  // ---------------- Email options (main address and aliases) ----------------
+  const PRIOS = [[-2, 'Lowest (no alert)'], [-1, 'Low (no sound)'], [0, 'Normal'], [1, 'High'], [2, 'Emergency (repeats until acknowledged)']];
+  const TITLES = [['subject', 'Subject'], ['sender', 'Sender'], ['both', 'Sender: Subject']];
+  const emailParts = () => (ov.settings.email.address || ov.email || 'howl@example.com').split('@');
+  const plusAddr = (name) => { const [l, d] = emailParts(); return `${l.split('+')[0]}+${name}@${d}`; };
+  const directAddr = (name) => `${name}@${emailParts()[1]}`;
+  function addressList() {
+    if (!ov.email && !ov.settings.email.address) return '';
+    return `<p class="hw-muted hw-small-text">Your user key works as an address too, like Pushover's: <code>${esc(directAddr(ov.user_key.toLowerCase()))}</code> (it needs its own routing rule).</p>`;
+  }
+  function emailFields(px, o, alias) {
+    const own = ov.apps.filter((a) => !a.system);
+    const devs = ov.devices || [];
+    const ck = (k, label, on) => `<label class="hw-check"><input type="checkbox" name="${px}${k}"${on ? ' checked' : ''}> ${label}</label>`;
+    return `
+      <div class="hw-row">
+        <label>Send as<select name="${px}app"><option value="">Email</option>${own.map((a) => `<option value="${esc(a.id)}"${o.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+        <label>Priority<select name="${px}priority">${PRIOS.map(([v, n]) => `<option value="${v}"${(o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
+      <div class="hw-row">
+        <label>Sound<select name="${px}sound"><option value="">App or default sound</option>${Object.entries(ov.sounds).map(([k, n]) => `<option value="${k}"${o.sound === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+        <label>Title<select name="${px}title">${TITLES.map(([v, n]) => `<option value="${v}"${(o.title || 'subject') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
+      ${devs.length ? `<fieldset class="hw-days"><legend>Only these devices <span class="hw-muted">(none ticked = all)</span></legend>${devs.map((d) => `<label class="hw-check"><input type="checkbox" name="${px}dev" value="${esc(d.name)}"${(o.devices || []).includes(d.name) ? ' checked' : ''}> ${esc(d.name)}</label>`).join('')}</fieldset>` : ''}
+      <fieldset class="hw-opts"><legend>Formatting</legend>
+        ${ck('html', 'Keep bold, italic and links from HTML email', o.html)}
+        ${ck('mono', 'Monospace text', o.mono)}
+        ${ck('strip', 'Remove quoted replies and signatures', o.strip !== false)}
+        ${ck('attach', 'Attach the first picture', o.attach !== false)}
+        ${ck('url', 'Use the first link as the alert\'s link', o.url)}
+      </fieldset>
+      <label><span>Only from these senders <span class="hw-muted">(one per line; @example.com for a whole domain; empty = ${alias ? 'same as your main address' : 'anyone'})</span></span><textarea name="${px}senders" rows="2">${esc((o.senders || []).join('\n'))}</textarea></label>`;
+  }
+  function readEmailFields(f, px) {
+    return {
+      app: f.get(`${px}app`) || null, priority: Number(f.get(`${px}priority`) || 0), sound: f.get(`${px}sound`) || null,
+      title: f.get(`${px}title`) || 'subject', devices: f.getAll(`${px}dev`),
+      html: f.get(`${px}html`) === 'on', mono: f.get(`${px}mono`) === 'on', strip: f.get(`${px}strip`) === 'on',
+      attach: f.get(`${px}attach`) === 'on', url: f.get(`${px}url`) === 'on',
+      senders: String(f.get(`${px}senders`) || '').split(/\s+/).filter(Boolean),
+    };
+  }
+  let aliasSeq = 0;
+  function aliasBlock(a, i) {
+    const px = `a${i}_`;
+    aliasSeq = Math.max(aliasSeq, i + 1);
+    const pr = PRIOS.find(([v]) => v === (a.priority ?? 0));
+    return `<details class="hw-alias" data-alias="${px}"${a.name ? '' : ' open'}>
+      <summary><b>${esc(a.name || 'New alias')}</b>${a.name ? ` <span class="hw-muted">${esc(plusAddr(a.name))} · ${esc(pr ? pr[1].split(' (')[0] : 'Normal')}${a.on === false ? ' · off' : ''}</span>` : ''}</summary>
+      <div class="hw-row">
+        <label>Name<input name="${px}name" value="${esc(a.name || '')}" placeholder="e.g. backups" pattern="[a-z0-9][a-z0-9._\-]{0,39}" maxlength="40" autocapitalize="off" required></label>
+        <label class="hw-check hw-end"><input type="checkbox" name="${px}on"${a.on !== false ? ' checked' : ''}> On</label>
+      </div>
+      ${emailFields(px, a, true)}
+      <div class="hw-actions"><button type="button" class="hw-btn hw-small hw-ghost" data-act="del-alias">Delete alias</button></div>
+    </details>`;
+  }
+
   function drawSettings() {
     const s = ov.settings;
     const sounds = Object.entries(ov.sounds);
@@ -443,6 +501,13 @@ export function mountAlerts(el, opts) {
     try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = [s.tz]; }
     body.innerHTML = `
       <form class="hw-form hw-settings">
+        <section class="hw-card">
+          <h3>Your account</h3>
+          <label>User key</label>
+          <p class="hw-key"><code>${esc(ov.user_key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(ov.user_key)}" aria-label="Copy the user key" title="Copy">${SVG.copy}</button><button type="button" class="hw-btn hw-small hw-ghost" data-act="rotate-user">New key…</button></p>
+          ${ov.email ? `<label>Email address</label><p class="hw-key"><code>${esc(ov.email)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(ov.email)}" aria-label="Copy the email address" title="Copy">${SVG.copy}</button></p>` : '<p class="hw-muted">Set your email address under Email below.</p>'}
+          <p class="hw-muted hw-small-text">API: <code>${esc(ov.api)}/1/messages.json</code>, with the same fields as Pushover.</p>
+        </section>
         <section class="hw-card">
           <h3>Quiet hours</h3>
           <p class="hw-muted">Normal and low alerts arrive without sound. High and emergency alerts still ring.</p>
@@ -459,10 +524,16 @@ export function mountAlerts(el, opts) {
         </section>
         <section class="hw-card">
           <h3>Email</h3>
-          ${ov.email ? `<p class="hw-muted">Mail to <code>${esc(ov.email)}</code> becomes an alert: the subject is the title and the first picture is attached.</p>` : ''}
+          <p class="hw-muted">Mail sent to Howl becomes an alert. Options after a + change one email: <code>+p1</code> high priority, <code>+siren</code> a sound, <code>+kennel</code> send as that app.</p>
           <label class="hw-check"><input type="checkbox" name="email_on"${s.email.on ? ' checked' : ''}> Accept email</label>
-          <label>Send email alerts as<select name="email_app"><option value="">Email</option>${ov.apps.filter((a) => !a.system).map((a) => `<option value="${esc(a.id)}"${s.email.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-          <label><span>Only from these senders <span class="hw-muted">(one per line; @example.com for a whole domain; empty = anyone)</span></span><textarea name="senders" rows="3">${esc(s.email.senders.join('\n'))}</textarea></label>
+          <label><span>Your email address <span class="hw-muted">(the one Cloudflare Email Routing sends to Howl)</span></span><input type="email" name="email_address" value="${esc(s.email.address || ov.email || '')}" placeholder="howl@example.com"></label>
+          ${addressList()}
+          <details class="hw-more"><summary>Options for your main address</summary>${emailFields('m_', s.email, false)}</details>
+        </section>
+        <section class="hw-card">
+          <div class="hw-head"><h3>Email aliases</h3><button type="button" class="hw-btn hw-small" data-act="add-alias">Add alias</button></div>
+          <p class="hw-muted">Each alias has its own app, priority, sound, devices and formatting. Send to <code>${esc(plusAddr('alias'))}</code> with no extra setup, or add a Cloudflare routing rule for <code>${esc(directAddr('alias'))}</code>.</p>
+          <div data-aliases>${(s.email.aliases || []).map((a, i) => aliasBlock(a, i)).join('') || '<p class="hw-muted" data-no-alias>No aliases yet.</p>'}</div>
         </section>
         <div class="hw-actions"><button type="submit" class="hw-btn hw-primary">Save settings</button></div>
       </form>`;
@@ -506,7 +577,16 @@ export function mountAlerts(el, opts) {
       else if (act === 'rotate-user') {
         if (!await ask('Make a new user key? Scripts using the old one stop working until you update them.')) return;
         const r = await call('POST', '/user-key', {});
-        ov.user_key = r.user_key; drawApps();
+        ov.user_key = r.user_key; draw();
+      } else if (act === 'add-alias') {
+        const box = $('[data-aliases]', body);
+        const none = $('[data-no-alias]', box);
+        if (none) none.hidden = true;
+        box.insertAdjacentHTML('beforeend', aliasBlock({ name: '' }, aliasSeq));
+        $$('[data-alias]', box).pop().querySelector('input').focus();
+      } else if (act === 'del-alias') {
+        t.closest('[data-alias]').remove();
+        toast(el, 'Press Save settings to keep this change');
       } else if (act === 'new-app') {
         const box = $('[data-new-app]', body); box.hidden = false; box.innerHTML = appEditor(null); $('input[name=name]', box).focus();
       } else if (act === 'app-menu') {
@@ -626,10 +706,17 @@ export function mountAlerts(el, opts) {
         const b = {
           tz: f.get('tz'), sound: f.get('sound'), keep_days: Number(f.get('keep_days')),
           quiet: { on: f.get('quiet_on') === 'on', start: f.get('quiet_start'), end: f.get('quiet_end'), days: f.getAll('day').map(Number) },
-          email: { on: f.get('email_on') === 'on', app: f.get('email_app') || null, senders: f.get('senders').split(/\s+/).filter(Boolean) },
+          email: {
+            on: f.get('email_on') === 'on', address: String(f.get('email_address') || '').trim() || null, ...readEmailFields(f, 'm_'),
+            aliases: $$('[data-alias]', form).map((d) => ({ name: String(f.get(`${d.dataset.alias}name`) || '').trim().toLowerCase(), on: f.get(`${d.dataset.alias}on`) === 'on', ...readEmailFields(f, d.dataset.alias) })).filter((a) => a.name),
+          },
         };
         const r = await call('PUT', '/settings', b);
-        ov.settings = r.settings; toast(el, 'Saved');
+        ov.settings = r.settings;
+        if (r.settings.email.address) ov.email = r.settings.email.address;
+        const dropped = b.email.aliases.length - r.settings.email.aliases.length;
+        toast(el, dropped > 0 ? `Saved, but ${dropped} alias name${dropped > 1 ? 's were' : ' was'} not allowed or used twice` : 'Saved');
+        drawSettings();
       }
     } catch (err) { if (err && !err.status) fail(err); } finally { btn.disabled = false; }
   });

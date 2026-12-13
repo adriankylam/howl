@@ -99,3 +99,14 @@
   .hw-tabs button { padding: 7px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .hw-toast { transition: none; } }
+
+/* Settings > Email: folded option groups and aliases. */
+.hw-more, .hw-alias { border: 1px solid var(--mini-line); border-radius: 10px; padding: 0 12px; text-align: start; }
+.hw-more > summary, .hw-alias > summary { cursor: pointer; padding: 10px 0; }
+.hw-more[open], .hw-alias[open] { padding-bottom: 12px; }
+.hw-more[open] > summary, .hw-alias[open] > summary { margin-bottom: 4px; }
+.hw-alias + .hw-alias { margin-top: 8px; }
+.hw-more > :not(summary), .hw-alias > :not(summary) { margin-top: 10px; }
+.hw-opts { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
+.hw-opts legend { padding: 0; margin-bottom: 4px; font-size: 14px; font-weight: 500; }
+.hw-end { align-self: end; padding-bottom: 8px; }

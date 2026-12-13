@@ -78,7 +78,7 @@ export function makeOwnerApi() {
       ]);
       return json({
         user_key: key, settings: s, sounds: SOUNDS, limits: LIMITS, apns: apnsReady(env), critical: env.HOWL_CRITICAL === '1',
-        email: env.EMAIL_ADDRESS || null, api: (env.PUBLIC_URL || 'https://howl.adrianlam.com').replace(/\/$/, ''),
+        email: s.email.address || env.EMAIL_ADDRESS || null, api: (env.PUBLIC_URL || 'https://howl.adrianlam.com').replace(/\/$/, ''),
         apps: apps.results.map(appOut), devices: devices.results.map(deviceOut),
         groups: groups.results.map((g) => ({ key: g.key, name: g.name, devices: JSON.parse(g.devices || '[]') })),
         unread: unread.n,
@@ -352,11 +352,7 @@ export function makeOwnerApi() {
           on: !!b.quiet.on, start: hm(b.quiet.start, cur.quiet.start), end: hm(b.quiet.end, cur.quiet.end),
           days: Array.isArray(b.quiet.days) ? [...new Set(b.quiet.days.map(Number).filter((d) => d >= 0 && d <= 6))] : cur.quiet.days,
         } : cur.quiet,
-        email: b.email ? {
-          on: b.email.on !== undefined ? !!b.email.on : cur.email.on,
-          app: b.email.app !== undefined ? (b.email.app ? String(b.email.app) : null) : cur.email.app,
-          senders: Array.isArray(b.email.senders) ? b.email.senders.map((s) => String(s).trim().toLowerCase()).filter(Boolean).slice(0, 50) : cur.email.senders,
-        } : cur.email,
+        email: b.email ? emailSettings(b.email, cur.email) : cur.email,
       };
       await setMeta(env.DB, 'settings', next);
       return json({ settings: next });
@@ -410,3 +406,38 @@ export async function attachmentResponse(env, att) {
 }
 
 export { DEFAULT_SETTINGS, deliver, wakePager };
+
+// Email settings from the Settings page: the main address's options plus its aliases.
+const EMAIL_TITLES = ['subject', 'sender', 'both'];
+const cleanList = (v, max, fn) => (Array.isArray(v) ? v.map((x) => fn(String(x).trim())).filter(Boolean).slice(0, max) : null);
+function emailOptions(b, cur) {
+  const pick = (k, ok, fix = (x) => x) => (b[k] !== undefined && ok(b[k]) ? fix(b[k]) : cur[k]);
+  return {
+    app: b.app !== undefined ? (b.app ? String(b.app).slice(0, 40) : null) : cur.app ?? null,
+    senders: cleanList(b.senders, 50, (x) => x.toLowerCase().slice(0, 200)) ?? cur.senders ?? [],
+    priority: pick('priority', (v) => [-2, -1, 0, 1, 2].includes(Number(v)), Number) ?? 0,
+    sound: b.sound !== undefined ? (b.sound && isSound(b.sound) ? b.sound : null) : cur.sound ?? null,
+    devices: cleanList(b.devices, 20, (x) => x.slice(0, 40)) ?? cur.devices ?? [],
+    title: pick('title', (v) => EMAIL_TITLES.includes(v)) ?? 'subject',
+    html: b.html !== undefined ? !!b.html : !!cur.html,
+    mono: b.mono !== undefined ? !!b.mono : !!cur.mono,
+    strip: b.strip !== undefined ? !!b.strip : cur.strip !== false,
+    attach: b.attach !== undefined ? !!b.attach : cur.attach !== false,
+    url: b.url !== undefined ? !!b.url : !!cur.url,
+  };
+}
+export function emailSettings(b, cur) {
+  const out = { ...emailOptions(b, cur) };
+  out.on = b.on !== undefined ? !!b.on : cur.on;
+  out.address = b.address !== undefined ? (/^[^\s@]{1,64}@[a-z0-9.-]{3,190}$/i.test(String(b.address).trim()) ? String(b.address).trim().toLowerCase() : null) : cur.address ?? null;
+  if (Array.isArray(b.aliases)) {
+    const seen = new Set();
+    out.aliases = b.aliases.slice(0, 50).map((a) => {
+      const name = String(a.name || '').trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{0,39}$/.test(name) || seen.has(name) || /^p-?[0-2]$/.test(name) || isSound(name)) return null;
+      seen.add(name);
+      return { name, on: a.on !== false, ...emailOptions(a, {}) };
+    }).filter(Boolean);
+  } else out.aliases = cur.aliases || [];
+  return out;
+}

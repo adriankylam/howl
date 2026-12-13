@@ -99,7 +99,12 @@ export const DEFAULT_SETTINGS = {
   quiet: { on: false, start: '22:00', end: '07:00', days: [0, 1, 2, 3, 4, 5, 6] },
   sound: 'howl',
   keep_days: 90,
-  email: { on: true, app: null, senders: [] },
+  // Email in. address: shown in Settings (defaults to the EMAIL_ADDRESS variable). The rest are
+  // the main address's defaults; aliases each override them (see src/email.js).
+  email: {
+    on: true, address: null, app: null, senders: [], priority: 0, sound: null, devices: [],
+    title: 'subject', html: false, mono: false, strip: true, attach: true, url: false, aliases: [],
+  },
 };
 
 export async function settings(db) {

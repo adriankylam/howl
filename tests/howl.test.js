@@ -5,7 +5,8 @@ import { ensureSchema, resetSchemaCache, userKey, setMeta } from '../src/db.js';
 import { parseMessage, isQuiet, runPager, resolveTargets } from '../src/send.js';
 import { apnsPayload, clearTokenCache } from '../src/apns.js';
 import { handle, HowlApp, HowlSend } from '../src/worker.js';
-import { parseAddress, textFromEmail } from '../src/email.js';
+import { parseAddress, textFromEmail, htmlFromEmail, titleFor, pickAlias } from '../src/email.js';
+import { emailSettings } from '../src/owner.js';
 
 let env, pushes, calls;
 
@@ -248,10 +249,29 @@ test('HowlSend (Kennel) and HowlApp (Dogear) entrypoints', async () => {
 });
 
 test('email address options and text', () => {
-  assert.deepEqual(parseAddress('howl+p2+siren@adrianlam.com'), { priority: 2, sound: 'siren', app: null });
-  assert.deepEqual(parseAddress('howl+kennel+p-1@x'), { priority: -1, sound: null, app: 'kennel' });
+  assert.deepEqual(parseAddress('howl+p2+siren@adrianlam.com'), { base: 'howl', priority: 2, sound: 'siren', words: [] });
+  assert.deepEqual(parseAddress('howl+kennel+p-1@x'), { base: 'howl', priority: -1, sound: null, words: ['kennel'] });
   assert.equal(textFromEmail({ html: '<p>Hello</p><p>World &amp; more</p>' }), 'Hello\n\nWorld & more');
   assert.equal(textFromEmail({ text: 'Body\n-- \nsig' }), 'Body');
+  assert.equal(textFromEmail({ text: 'Done\n\nOn Mon, 1 Dec 2026, Bob wrote:\n> old' }), 'Done');
+  assert.equal(textFromEmail({ text: 'Keep\n> quoted' }, { strip: false }), 'Keep\n> quoted');
+  assert.equal(htmlFromEmail({ html: '<div><strong>Disk</strong> full <a href="https://x.test/a" style="c">see</a><img src=x></div>' }), '<b>Disk</b> full <a href="https://x.test/a">see</a>');
+  assert.equal(titleFor({ subject: 'Hi', from: { name: 'Bob' } }, 'b@x', 'both'), 'Bob: Hi');
+  assert.equal(titleFor({ subject: '' }, 'b@x', 'subject'), 'Email from b@x');
+});
+
+test('email aliases', () => {
+  const aliases = [{ name: 'backups', on: true }, { name: 'off', on: false }];
+  assert.equal(pickAlias(parseAddress('backups@x'), aliases, 'howl').alias.name, 'backups');
+  const r = pickAlias(parseAddress('howl+backups+kennel@x'), aliases, 'howl');
+  assert.equal(r.alias.name, 'backups');
+  assert.deepEqual(r.rest, ['kennel']);
+  assert.equal(pickAlias(parseAddress('off@x'), aliases, 'howl').alias, null);
+  assert.equal(pickAlias(parseAddress('howl+kennel@x'), aliases, 'howl').alias, null);
+  const s = emailSettings({ aliases: [{ name: 'Backups', priority: 1, title: 'nope' }, { name: 'backups' }, { name: 'p1' }, { name: 'siren' }, { name: 'bad name' }] }, { on: true });
+  assert.deepEqual(s.aliases.map((a) => [a.name, a.priority, a.title]), [['backups', 1, 'subject']]);
+  assert.equal(emailSettings({ address: 'Howl@Lamaservers.com' }, {}).address, 'howl@lamaservers.com');
+  assert.equal(emailSettings({ address: 'nope' }, {}).address, null);
 });
 
 test('pager deletes old history', async () => {
@@ -262,4 +282,33 @@ test('pager deletes old history', async () => {
   assert.equal((await owner('/api/v1/messages')).body.messages.length, 0);
   const t = await resolveTargets(env.DB, user);
   assert.equal(t.devices.length, 1);
+});
+
+test('email to an alias uses its settings', async () => {
+  const { app } = await setup();
+  const dev = (await owner('/api/v1/overview')).body.devices[0].name;
+  await owner('/api/v1/settings', { method: 'PUT', body: { email: { address: 'howl@example.com', aliases: [{ name: 'backups', app: app.id, priority: 1, sound: 'siren', title: 'both', url: true, devices: [dev] }] } } });
+  const mail = (to, from = 'bob@example.com') => {
+    const raw = `From: Bob <${from}>\r\nTo: ${to}\r\nSubject: Disk full\r\nContent-Type: text/plain\r\n\r\nSee https://x.test/disk\r\n\r\nOn Mon, Bob wrote:\r\n> old\r\n`;
+    const m = { from, to, raw: new Blob([raw]).stream(), rawSize: raw.length, rejected: null, setReject(r) { this.rejected = r; } };
+    return m;
+  };
+  const { handleEmail } = await import('../src/email.js');
+  const m1 = mail('howl+backups@example.com');
+  const r = await handleEmail(m1, env, ctx);
+  assert.equal(m1.rejected, null);
+  assert.equal(r.status, 1);
+  const msg = (await owner('/api/v1/messages')).body.messages[0];
+  assert.equal(msg.title, 'Bob: Disk full');
+  assert.equal(msg.priority, 1);
+  assert.equal(msg.sound, 'siren');
+  assert.equal(msg.url, 'https://x.test/disk');
+  assert.equal(msg.message, 'See https://x.test/disk');
+  const m2 = mail('nobody@example.com');
+  await handleEmail(m2, env, ctx);
+  assert.equal(m2.rejected, 'No such Howl address');
+  const m3 = mail('backups+p-1@example.com');
+  await handleEmail(m3, env, ctx);
+  assert.equal(m3.rejected, null);
+  assert.equal((await owner('/api/v1/messages')).body.messages[0].priority, -1);
 });
