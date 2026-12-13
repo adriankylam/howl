@@ -117,3 +117,16 @@
 .hw .hw-app-main label.hw-inline { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .hw .hw-app-main label.hw-inline > select { flex: 0 1 auto; padding: 2px 6px; font-size: 13px; width: auto; min-height: 0; }
 .hw-a-to { margin: 0 0 2px; }
+
+/* Find icon: logos that match the app's name */
+.hw .hw-logos { margin: .25rem 0 .5rem; }
+.hw .hw-logo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: .4rem; }
+.hw .hw-logo { display: flex; flex-direction: column; align-items: center; gap: .25rem; padding: .45rem .25rem; border: 1px solid var(--mini-border, #ddd); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: .72rem; cursor: pointer; min-width: 0; }
+.hw .hw-logo img { width: 40px; height: 40px; object-fit: contain; }
+.hw .hw-logo span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw .hw-logo.on { border-color: var(--mini-accent, #2563eb); box-shadow: 0 0 0 2px var(--mini-accent, #2563eb); }
+.hw .hw-app-edit .hw-inline { flex-wrap: wrap; }
+.hw .hw-app-edit .hw-inline > input[name=icon] { flex: 0 0 4.5rem; }
+.hw .hw-app-edit .hw-inline > input[type=file] { flex: 1 1 10rem; }
+.hw .hw-app-edit .hw-token { box-sizing: border-box; max-width: 100%; overflow-wrap: anywhere; }
+.hw .hw-app-edit .hw-token .hw-more { min-width: 0; }

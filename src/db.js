@@ -46,6 +46,9 @@ const MIGRATIONS = [
    ALTER TABLE devices ADD COLUMN person TEXT NOT NULL DEFAULT 'owner';
    ALTER TABLE messages ADD COLUMN people TEXT;
    ALTER TABLE groups ADD COLUMN people TEXT NOT NULL DEFAULT '[]'`,
+  // 3: keep app tokens so the app page can always show them (like Pushover). Apps made before
+  // this have NULL until they get a new token. token_hash stays the lookup.
+  `ALTER TABLE apps ADD COLUMN token TEXT`,
 ];
 
 export const OWNER = 'owner';

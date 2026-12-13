@@ -455,3 +455,16 @@ test('the user key from before people is kept', async () => {
   await setMeta(env.DB, 'user_key', 'uoldkey2345678923456789234567x');
   assert.equal(await userKey(env.DB), 'uoldkey2345678923456789234567x');
 });
+
+test('apps: silent by default, token kept and shown, logo lookup guarded', async () => {
+  const made = await owner('/api/v1/apps', { method: 'POST', body: { name: 'Sonarr' } });
+  assert.equal(made.body.app.sound, 'none');
+  assert.equal(made.body.app.token, made.body.token);
+  const picked = await owner('/api/v1/apps', { method: 'POST', body: { name: 'Radarr', sound: 'bark' } });
+  assert.equal(picked.body.app.sound, 'bark');
+  const again = await owner(`/api/v1/apps/${made.body.app.id}/token`, { method: 'POST', body: {} });
+  const ov = await owner('/api/v1/overview');
+  assert.equal(ov.body.apps.find((a) => a.id === made.body.app.id).token, again.body.token);
+  assert.notEqual(again.body.token, made.body.token);
+  assert.equal((await owner('/api/v1/logo/..%2Fsecret')).status, 400);
+});

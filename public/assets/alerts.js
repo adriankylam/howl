@@ -7,6 +7,7 @@
 //   const close = mountAlerts(el, {
 //     request: (method, path, body) => Promise<json>,  // path like '/messages?before=9'
 //     image: (att) => url,          // a message picture
+//     logo: (name) => url,          // an app logo found by name (GET /logo/:name)
 //     sound: (name) => url | null,  // a sound preview, or null to hide the play buttons
 //     webPush: { subscribe } | null,  // "get alerts in this browser" (Howl site only)
 //     tab: 'alerts', onTab(tab), onUnread(n),
@@ -131,7 +132,8 @@ async function iconData(file) {
 }
 
 export function mountAlerts(el, opts) {
-  const { request, image = () => '', sound = () => null, webPush = null } = opts;
+  const { request, image = () => '', sound = () => null, webPush = null, logo = null } = opts;
+  let logoIndex = null; // public/icon-index.json, loaded on the first Find
   // The iPhone app's web view has no built-in confirm/prompt: Dogear passes its own dialogs.
   const ask = opts.confirm || (async (text) => window.confirm(text));
   const askText = opts.prompt || (async (text, value) => window.prompt(text, value));
@@ -386,13 +388,15 @@ export function mountAlerts(el, opts) {
     return `<form class="hw-form hw-app-edit" data-app-form="${a ? esc(a.id) : ''}">
       <div class="hw-row">
         <label>Name<input name="name" maxlength="60" value="${esc(a ? a.name : '')}" required></label>
-        <label><span>Icon <span class="hw-muted">(an emoji, or pick a picture)</span></span><span class="hw-inline"><input name="icon" maxlength="16" value="${esc(a && a.icon && !a.icon.startsWith('data:') ? a.icon : '')}" placeholder="💾"><input type="file" name="iconfile" accept="image/*" aria-label="Icon picture"></span></label>
+        <label><span>Icon <span class="hw-muted">(an emoji, or pick a picture)</span></span><span class="hw-inline"><input name="icon" maxlength="16" value="${esc(a && a.icon && !a.icon.startsWith('data:') ? a.icon : '')}" placeholder="💾"><input type="file" name="iconfile" accept="image/*" aria-label="Icon picture">${logo ? '<button type="button" class="hw-btn hw-small" data-act="logo-find">Find icon</button>' : ''}</span></label>
       </div>
       <div class="hw-row">
-        <label>Sound<select name="sound"><option value="">Default</option>${sounds.map(([k, n]) => `<option value="${k}"${a && a.sound === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+        <label>Sound<select name="sound"><option value="">Default</option>${sounds.map(([k, n]) => `<option value="${k}"${(a ? a.sound : 'none') === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <label>Monthly limit<input name="monthly_limit" type="number" min="1" max="100000" value="${a ? a.monthly_limit : 10000}"></label>
       </div>
       ${a ? `<div class="hw-row"><label>Mute<select name="mute"><option value="">${a.muted_until && a.muted_until > Date.now() ? 'Keep muted' : 'Not muted'}</option><option value="0">Unmute</option><option value="3600">For 1 hour</option><option value="28800">For 8 hours</option><option value="86400">For 1 day</option><option value="604800">For 1 week</option></select></label><span></span></div>` : ''}
+      <div class="hw-logos" data-logos hidden></div>
+      ${a && !a.system ? (a.token ? tokenBox(a.token) : '<p class="hw-muted hw-small-text">This app was made before Howl kept tokens. Tap New token once to see it here.</p>') : ''}
       <p class="hw-muted hw-small-text">Muted apps still arrive, without sound, and show in the history.</p>
       <div class="hw-actions">
         <button type="submit" class="hw-btn hw-primary">${a ? 'Save' : 'Create app'}</button>
@@ -414,12 +418,37 @@ export function mountAlerts(el, opts) {
     </div>`;
   }
 
-  function showToken(token, name) {
+  function tokenBox(token) {
+    return `<div class="hw-token"><p><b>Token</b></p><p class="hw-key"><code>${esc(token)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(token)}" aria-label="Copy the token" title="Copy">${SVG.copy}</button></p><details class="hw-more" open><summary>Ready-made addresses for other apps</summary>${connectList(token)}</details></div>`;
+  }
+
+  // After making an app or a new token: open its editor, which shows the token.
+  function showToken(token, name, id) {
+    const btn = id && $(`[data-app="${CSS.escape(id)}"] [data-act=app-menu]`, body);
+    if (btn) { btn.click(); $('[data-app-form] .hw-token', body)?.scrollIntoView({ block: 'center' }); return; }
     const box = document.createElement('div');
-    box.className = 'hw-token';
-    box.innerHTML = `<p><b>${esc(name)}'s token</b>: copy it now. Howl keeps only a fingerprint, so it can't be shown again.</p><p class="hw-key"><code>${esc(token)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(token)}" aria-label="Copy the token" title="Copy">${SVG.copy}</button></p><details class="hw-more"><summary>Ready-made addresses for other apps</summary>${connectList(token)}</details>`;
+    box.innerHTML = tokenBox(token);
     body.prepend(box);
-    box.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Logos whose name or alias matches the words typed, best first.
+  async function findLogos(q) {
+    if (!logoIndex) logoIndex = (await request('GET', '/logo-index')).map((r) => r.split('|'));
+    const want = q.toLowerCase().replace(/[^a-z0-9 .-]+/g, ' ').trim();
+    if (!want) return [];
+    const slug = want.replace(/\s+/g, '-');
+    const scored = [];
+    for (const [name, ...aliases] of logoIndex) {
+      const all = [name, name.replace(/-/g, ' '), ...aliases];
+      let score = 0;
+      if (name === slug) score = 110;
+      else if (aliases.includes(want)) score = 100;
+      else if (name.startsWith(slug) || aliases.some((x) => x.startsWith(want))) score = 60 - name.length / 10;
+      else if (all.some((x) => x.includes(want))) score = 30 - name.length / 10;
+      else if (want.split(' ').every((w) => w.length > 1 && all.some((x) => x.includes(w)))) score = 10;
+      if (score) scored.push([score, name]);
+    }
+    return scored.sort((x, y) => y[0] - x[0]).slice(0, 12).map((x) => x[1]);
   }
 
   // ---------------- Devices ----------------
@@ -664,12 +693,32 @@ export function mountAlerts(el, opts) {
         const holder = t.closest('[data-app]');
         holder.insertAdjacentHTML('afterend', appEditor(a)); t.disabled = true;
       } else if (act === 'app-cancel') { drawApps(); }
+      else if (act === 'logo-find') {
+        const form = t.closest('form');
+        const box = $('[data-logos]', form);
+        const q = form.elements.name.value;
+        if (!q.trim()) { toast(el, 'Type the app\'s name first'); return; }
+        box.hidden = false; box.innerHTML = '<p class="hw-muted hw-small-text">Looking…</p>';
+        const names = await findLogos(q).catch((err) => { fail(err); return []; });
+        box.innerHTML = names.length
+          ? `<p class="hw-muted hw-small-text">Tap one to use it. Logos from the open Dashboard Icons set.</p><div class="hw-logo-grid">${names.map((n) => `<button type="button" class="hw-logo" data-act="logo-pick" data-logo="${esc(n)}" title="${esc(n)}"><img src="${esc(logo(n))}" alt="" loading="lazy" width="40" height="40"><span>${esc(n)}</span></button>`).join('')}</div>`
+          : `<p class="hw-muted hw-small-text">No logo matches “${esc(q)}”. Try a shorter name, or pick a picture.</p>`;
+      } else if (act === 'logo-pick') {
+        const form = t.closest('form');
+        const r = await fetch(logo(t.dataset.logo), { credentials: 'same-origin' });
+        if (!r.ok) { fail(new Error('Could not load that logo')); return; }
+        const blob = await r.blob();
+        form.dataset.icon = await iconData(new File([blob], 'logo.png', { type: 'image/png' }));
+        form.elements.icon.value = '';
+        $$('.hw-logo', form).forEach((b) => b.classList.toggle('on', b === t));
+        toast(el, 'Logo ready; save to use it');
+      }
       else if (act === 'app-token') {
         const aid = t.closest('[data-app-form]').dataset.appForm;
         const a = ov.apps.find((x) => x.id === aid);
         if (!await ask(`Make a new token for ${a.name}? The old token stops working at once.`)) return;
         const r = await call('POST', `/apps/${aid}/token`, {});
-        await loadOverview(); drawApps(); showToken(r.token, a.name);
+        await loadOverview(); drawApps(); showToken(r.token, a.name, aid);
       } else if (act === 'app-delete') {
         const aid = t.closest('[data-app-form]').dataset.appForm;
         const a = ov.apps.find((x) => x.id === aid);
@@ -784,7 +833,7 @@ export function mountAlerts(el, opts) {
         const mute = f.get('mute');
         if (mute === '0') b.muted_until = null; else if (mute) b.muted_until = Date.now() + Number(mute) * 1000;
         if (form.dataset.appForm) { await call('PATCH', `/apps/${form.dataset.appForm}`, b); await loadOverview(); drawApps(); }
-        else { const r = await call('POST', '/apps', b); await loadOverview(); drawApps(); showToken(r.token, r.app.name); }
+        else { const r = await call('POST', '/apps', b); await loadOverview(); drawApps(); showToken(r.token, r.app.name, r.app.id); }
       } else if (form.dataset.personForm !== undefined) {
         const f = new FormData(form);
         const b = { name: f.get('name').trim() };

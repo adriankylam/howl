@@ -45,6 +45,7 @@ const start = TABS.includes(location.hash.slice(2)) ? location.hash.slice(2) : '
 const view = mountAlerts(document.getElementById('howl'), {
   request,
   image: (att) => `/api/v1/i/${att}`,
+  logo: (name) => `/api/v1/logo/${name}`,
   sound: (name) => `/sounds/${name}.wav`,
   webPush,
   tab: start,

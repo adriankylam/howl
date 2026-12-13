@@ -24,7 +24,7 @@ function cleanIcon(v) {
 
 function appOut(a) {
   const m = new Date().toISOString().slice(0, 7);
-  return { id: a.id, name: a.name, icon: a.icon, sound: a.sound, monthly_limit: a.monthly_limit, sent_this_month: a.month === m ? a.sent : 0, muted_until: a.muted_until, created: a.created, last_used: a.last_used, token_tail: a.token_tail, system: !!a.system };
+  return { id: a.id, name: a.name, icon: a.icon, sound: a.sound, monthly_limit: a.monthly_limit, sent_this_month: a.month === m ? a.sent : 0, muted_until: a.muted_until, created: a.created, last_used: a.last_used, token_tail: a.token_tail, token: a.system ? null : a.token || null, system: !!a.system };
 }
 
 function deviceOut(d) {
@@ -218,6 +218,23 @@ export function makeOwnerApi() {
     },
 
     // A message's picture, for the history (owner only; the phone uses /i/<id>.<key>).
+    // An app logo from the open Dashboard Icons set (Apache-2.0), found by name in
+    // public/icon-index.json. Fetched here so the page's CSP can stay 'self'.
+    'GET /api/v1/logo-index': async (req, env) => {
+      const r = await env.ASSETS.fetch(new Request(new URL('/icon-index.json', req.url)));
+      return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json', 'cache-control': 'private, max-age=86400' } });
+    },
+    'GET /api/v1/logo/:name': async (req, env, ctx, { name }) => {
+      if (!/^[a-z0-9][a-z0-9.-]{0,79}$/.test(name)) return error(400, 'bad_name', 'Unknown icon');
+      let r;
+      try {
+        r = await fetch(`https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/png/${name}.png`, { cf: { cacheTtl: 604800, cacheEverything: true } });
+      } catch { return error(502, 'logo_failed', 'Could not reach the icon library'); }
+      if (!r.ok) return error(404, 'not_found', 'No icon with that name');
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength > 2_000_000) return error(413, 'too_big', 'That icon is too big');
+      return new Response(buf, { headers: { 'content-type': 'image/png', 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
+    },
     'GET /api/v1/i/:att': async (req, env, ctx, { att }) => {
       if (me(ctx)) {
         const f = forPerson(me(ctx).id, 'people');
@@ -244,8 +261,10 @@ export function makeOwnerApi() {
       if (n >= 100) return error(409, 'too_many', 'Up to 100 apps');
       const id = crypto.randomUUID().slice(0, 8);
       const token = makeKey('a');
-      await env.DB.prepare('INSERT INTO apps (id, name, token_hash, token_tail, icon, sound, monthly_limit, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(id, name, await sha256(token), token.slice(-4), icon ?? null, b.sound || null, Math.min(100000, Math.max(1, Number(b.monthly_limit) || 10000)), Date.now()).run();
+      // New apps are silent unless a sound is picked (Adrian, 13 Dec).
+      const sound = b.sound === undefined ? 'none' : b.sound || null;
+      await env.DB.prepare('INSERT INTO apps (id, name, token_hash, token_tail, token, icon, sound, monthly_limit, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, name, await sha256(token), token.slice(-4), token, icon ?? null, sound, Math.min(100000, Math.max(1, Number(b.monthly_limit) || 10000)), Date.now()).run();
       const app = await env.DB.prepare('SELECT * FROM apps WHERE id = ?').bind(id).first();
       return json({ app: appOut(app), token });
     },
@@ -275,7 +294,7 @@ export function makeOwnerApi() {
       if (!app) return error(404, 'not_found', 'That app is gone');
       if (app.system) return error(400, 'system_app', `${app.name} sends from inside your own Workers and has no token`);
       const token = makeKey('a');
-      await env.DB.prepare('UPDATE apps SET token_hash = ?, token_tail = ? WHERE id = ?').bind(await sha256(token), token.slice(-4), id).run();
+      await env.DB.prepare('UPDATE apps SET token_hash = ?, token_tail = ?, token = ? WHERE id = ?').bind(await sha256(token), token.slice(-4), token, id).run();
       return json({ token });
     },
 
