@@ -14,6 +14,8 @@
 // CSS: alerts.css (class prefix hw-).
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// A person's shown name. The owner shows as "You" until they give themselves a name.
+const nm = (p) => (!p ? 'You' : p.owner && (!p.name || p.name === 'You') ? 'You' : p.name);
 const $ = (sel, root) => root.querySelector(sel);
 const $$ = (sel, root) => [...root.querySelectorAll(sel)];
 const TABS = [['alerts', 'Alerts'], ['send', 'Send'], ['apps', 'Apps'], ['devices', 'Devices'], ['settings', 'Settings']];
@@ -152,7 +154,7 @@ export function mountAlerts(el, opts) {
 
   // Someone other than the owner (through Dogear) sees only Alerts, Devices and their key.
   const isPerson = () => ov && ov.role === 'person';
-  const personName = (id) => { const p = (ov.people || []).find((x) => x.id === id); return p ? (p.owner ? 'you' : p.name) : 'someone removed'; };
+  const personName = (id) => { const p = (ov.people || []).find((x) => x.id === id); return p ? nm(p) : 'someone removed'; };
   async function loadOverview() {
     ov = await request('GET', '/overview');
     ov.people = ov.people || [];
@@ -208,7 +210,7 @@ export function mountAlerts(el, opts) {
           <option value="">All apps</option><option value="howl"${appFilter === 'howl' ? ' selected' : ''}>Sent from the web</option>
           ${apps.map((a) => `<option value="${esc(a.id)}"${appFilter === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}
         </select>
-        ${ov.people.length > 1 ? `<select data-in="person" aria-label="Show alerts for"><option value="">Everyone</option>${ov.people.map((p) => `<option value="${esc(p.id)}"${personFilter === p.id ? ' selected' : ''}>${esc(p.owner ? 'Just me' : p.name)}</option>`).join('')}</select>` : ''}
+        ${ov.people.length > 1 ? `<select data-in="person" aria-label="Show alerts for"><option value="">Everyone</option>${ov.people.map((p) => `<option value="${esc(p.id)}"${personFilter === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('')}</select>` : ''}
         ${isPerson() ? '' : '<button type="button" class="hw-btn hw-ghost" data-act="clear">Clear…</button>'}
       </div>
       <div class="hw-list" aria-live="polite"></div>`;
@@ -292,7 +294,7 @@ export function mountAlerts(el, opts) {
         </div>
         <div class="hw-pic-preview" data-pic hidden></div>
         <fieldset class="hw-to"><legend>Send to</legend>
-          <label class="hw-check"><input type="radio" name="to" value="all" checked> ${others.length ? 'You' : 'All devices'} (${dev.length} device${dev.length === 1 ? '' : 's'})</label>
+          <label class="hw-check"><input type="radio" name="to" value="all" checked> ${others.length ? esc(nm(ov.people.find((p) => p.owner))) : 'All devices'} (${dev.length} device${dev.length === 1 ? '' : 's'})</label>
           ${others.map((p) => `<label class="hw-check"><input type="radio" name="to" value="u:${esc(p.key)}"> ${esc(p.name)} (${p.devices} device${p.devices === 1 ? '' : 's'})</label>`).join('')}
           ${ov.groups.map((g) => `<label class="hw-check"><input type="radio" name="to" value="g:${esc(g.key)}"> Group: ${esc(g.name)}</label>`).join('')}
           ${dev.length > 1 ? `<label class="hw-check"><input type="radio" name="to" value="pick"> Some devices</label><div class="hw-pick" data-pick hidden>${dev.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.name)}"> ${esc(d.name)}</label>`).join('')}</div>` : ''}
@@ -446,9 +448,9 @@ export function mountAlerts(el, opts) {
 
   function personRow(p) {
     return `<div class="hw-person" data-person="${esc(p.id)}">
-      <span class="hw-icon hw-letter" aria-hidden="true">${esc((p.owner ? 'You' : p.name).slice(0, 1).toUpperCase())}</span>
-      <div class="hw-app-main"><b>${esc(p.owner ? 'You' : p.name)}</b>
-        <span class="hw-muted hw-small-text">${p.owner ? 'Owner' : esc(p.email || 'No email yet: they can\'t sign in')} · ${p.devices} device${p.devices === 1 ? '' : 's'}</span>
+      <span class="hw-icon hw-letter" aria-hidden="true">${esc(nm(p).slice(0, 1).toUpperCase())}</span>
+      <div class="hw-app-main"><b>${esc(nm(p))}</b>
+        <span class="hw-muted hw-small-text">${p.owner ? 'Owner (you)' : esc(p.email || 'No email yet: they can\'t sign in')} · ${p.devices} device${p.devices === 1 ? '' : 's'}</span>
         <span class="hw-key hw-small-text"><code>${esc(p.key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(p.key)}" aria-label="Copy ${esc(p.name)}'s user key" title="Copy">${SVG.copy}</button></span></div>
       <button type="button" class="hw-btn hw-small" data-act="person-edit">Edit</button>
     </div>`;
@@ -468,14 +470,14 @@ export function mountAlerts(el, opts) {
     return `<div class="hw-dev${d.enabled ? '' : ' off'}" data-dev="${esc(d.id)}">
       <span class="hw-icon hw-emoji" aria-hidden="true">${d.kind === 'ios' ? '📱' : '💻'}</span>
       <div class="hw-app-main"><b>${esc(d.name)}</b><span class="hw-muted hw-small-text">${d.kind === 'ios' ? `iPhone (Dogear)${d.apns_env === 'sandbox' ? ', test build' : ''}` : 'Browser'} · seen ${esc(ago(d.last_seen))}${d.enabled ? '' : ' · off'}${d.last_error ? ` · last error: ${esc(d.last_error)}` : ''}</span>
-        ${ov.people.length > 1 ? `<label class="hw-inline hw-small-text">Gets alerts for <select data-in="dev-person">${ov.people.map((p) => `<option value="${esc(p.id)}"${d.person === p.id ? ' selected' : ''}>${esc(p.owner ? 'You' : p.name)}</option>`).join('')}</select></label>` : ''}</div>
+        ${ov.people.length > 1 ? `<label class="hw-inline hw-small-text">Gets alerts for <select data-in="dev-person">${ov.people.map((p) => `<option value="${esc(p.id)}"${d.person === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('')}</select></label>` : ''}</div>
       <button type="button" class="hw-btn hw-small" data-act="dev-test">Test</button>
       <button type="button" class="hw-btn hw-small" data-act="dev-menu">Edit</button>
     </div>`;
   }
 
   function groupRow(g) {
-    const names = [...ov.people.filter((p) => (g.people || []).includes(p.id)).map((p) => (p.owner ? 'You' : p.name)), ...ov.devices.filter((d) => g.devices.includes(d.id)).map((d) => d.name)];
+    const names = [...ov.people.filter((p) => (g.people || []).includes(p.id)).map((p) => nm(p)), ...ov.devices.filter((d) => g.devices.includes(d.id)).map((d) => d.name)];
     return `<div class="hw-group" data-group="${esc(g.key)}">
       <div class="hw-app-main"><b>${esc(g.name)}</b><span class="hw-muted hw-small-text">${names.length ? esc(names.join(', ')) : 'Nobody yet'}</span>
       <span class="hw-key hw-small-text"><code>${esc(g.key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(g.key)}" aria-label="Copy the group key" title="Copy">${SVG.copy}</button></span></div>
@@ -486,7 +488,7 @@ export function mountAlerts(el, opts) {
   function groupEditor(g) {
     return `<form class="hw-form" data-group-form="${g ? esc(g.key) : ''}">
       <label>Name<input name="name" maxlength="60" value="${esc(g ? g.name : '')}" required></label>
-      ${ov.people.length > 1 ? `<fieldset class="hw-to"><legend>People <span class="hw-muted">(all their devices)</span></legend>${ov.people.map((p) => `<label class="hw-check"><input type="checkbox" name="person" value="${esc(p.id)}"${g && (g.people || []).includes(p.id) ? ' checked' : ''}> ${esc(p.owner ? 'You' : p.name)}</label>`).join('')}</fieldset>` : ''}
+      ${ov.people.length > 1 ? `<fieldset class="hw-to"><legend>People <span class="hw-muted">(all their devices)</span></legend>${ov.people.map((p) => `<label class="hw-check"><input type="checkbox" name="person" value="${esc(p.id)}"${g && (g.people || []).includes(p.id) ? ' checked' : ''}> ${esc(nm(p))}</label>`).join('')}</fieldset>` : ''}
       <fieldset class="hw-to"><legend>${ov.people.length > 1 ? 'And these devices' : 'Devices'}</legend>${ov.devices.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.id)}"${g && g.devices.includes(d.id) ? ' checked' : ''}> ${esc(d.name)}</label>`).join('') || '<p class="hw-muted">No devices yet.</p>'}</fieldset>
       <div class="hw-actions"><button type="submit" class="hw-btn hw-primary">${g ? 'Save' : 'Create group'}</button><button type="button" class="hw-btn hw-ghost" data-act="group-cancel">Cancel</button>${g ? '<button type="button" class="hw-btn hw-danger" data-act="group-delete">Delete…</button>' : ''}</div>
     </form>`;
@@ -512,7 +514,7 @@ export function mountAlerts(el, opts) {
         <label>Send as<select name="${px}app"><option value="">Email</option>${own.map((a) => `<option value="${esc(a.id)}"${o.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
         <label>Priority<select name="${px}priority">${PRIOS.map(([v, n]) => `<option value="${v}"${(o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
-      ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">You</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
+      ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">${esc(nm(ov.people.find((p) => p.owner)))}</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
       <div class="hw-row">
         <label>Sound<select name="${px}sound"><option value="">App or default sound</option>${Object.entries(ov.sounds).map(([k, n]) => `<option value="${k}"${o.sound === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <label>Title<select name="${px}title">${TITLES.map(([v, n]) => `<option value="${v}"${(o.title || 'subject') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
