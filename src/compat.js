@@ -127,15 +127,45 @@ const hdr = (req, url, ...names) => {
   for (const n of names) { const v = req.headers.get(n) ?? url.searchParams.get(n.replace(/^x-/, '')); if (v) return v; }
   return null;
 };
+// What ntfy clients ask the server before sending. Home Assistant's ntfy integration checks
+// GET <server>/v1/account when you add it, and reads v1/version and v1/stats later. Howl
+// answers as an open server (username "*"), so no ntfy sign-in is needed.
+const NTFY_VERSION = { version: '2.11.0', commit: 'howl', date: '2026-12-13T00:00:00Z' };
+const BIG = 1_000_000;
+function ntfyAccount() {
+  const stats = { messages: 0, messages_remaining: BIG, emails: 0, emails_remaining: 0, calls: 0, calls_remaining: 0, reservations: 0, reservations_remaining: 0, attachment_total_size: 0, attachment_total_size_remaining: 1_900_000 };
+  const limits = { basis: 'ip', messages: BIG, messages_expiry_duration: 0, emails: 0, calls: 0, reservations: 0, attachment_total_size: 1_900_000, attachment_file_size: 1_900_000, attachment_expiry_duration: 0, attachment_bandwidth: BIG };
+  return { username: '*', role: 'anonymous', subscriptions: [], reservations: [], tokens: [], limits, stats };
+}
+
 async function ntfy(req, env, ctx, url, path) {
-  const topicPath = path.replace(/^\/ntfy\/?/, '');
-  if (req.method === 'GET' && (topicPath === 'v1/health' || topicPath === '')) return json({ healthy: true });
+  // The server address may carry the app token (https://howl…/ntfy/<token>), so every part of
+  // the path is a token candidate; the last part is the topic.
+  const parts = path.replace(/^\/ntfy\/?/, '').split('/').filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  const v1 = parts.indexOf('v1');
+  if (v1 !== -1) {
+    const what = parts.slice(v1 + 1).join('/');
+    if (req.method === 'GET' && what === 'health') return json({ healthy: true });
+    if (req.method === 'GET' && what === 'version') return json(NTFY_VERSION);
+    if (req.method === 'GET' && what === 'stats') return json({ messages: 0, messages_rate: 0 });
+    if (req.method === 'GET' && what === 'account') return json(ntfyAccount());
+    return json({ code: 40401, http: 404, error: 'page not found' }, { status: 404 });
+  }
+  if (req.method === 'GET' && parts.length === 0) return json({ healthy: true });
   if (req.method !== 'POST' && req.method !== 'PUT') return json({ code: 40501, http: 405, error: 'Howl only takes POST or PUT here' }, { status: 405 });
-  if (topicPath.includes('/')) return json({ code: 40401, http: 404, error: 'page not found' }, { status: 404 });
+  if (parts.length > 2) return json({ code: 40401, http: 404, error: 'page not found' }, { status: 404 });
   const b = await readBody(req, true);
-  const j = topicPath === '' && b.json && !Array.isArray(b.json) ? b.json : null;
-  const topic = j ? String(j.topic || '') : decodeURIComponent(topicPath);
-  const app = await appForToken(env.DB, tokenFrom(req, url, [topic]));
+  // JSON publishing: POST <server> with {topic, message, …}. Home Assistant does this, also
+  // when the server address ends in the token.
+  const isJsonPublish = b.json && !Array.isArray(b.json) && typeof b.json === 'object' && 'topic' in b.json
+    && (parts.length === 0 || /^application\/json\b/i.test(req.headers.get('content-type') || ''));
+  const j = parts.length === 0 || isJsonPublish ? (b.json && !Array.isArray(b.json) ? b.json : null) : null;
+  const topic = j ? String(j.topic || '') : parts[parts.length - 1] || '';
+  let app = null;
+  const given = tokenFrom(req, url, []);
+  for (const t of given ? [given] : [...parts, topic]) {
+    if (t && (app = await appForToken(env.DB, t))) break;
+  }
   if (!app) return json({ code: 40101, http: 401, error: 'unauthorized: add the Howl app token as the access token, or use it as the topic' }, { status: 401 });
   if (await limited(env, app)) return json({ code: 42901, http: 429, error: 'limit reached: too many requests' }, { status: 429 });
 

@@ -468,3 +468,24 @@ test('apps: silent by default, token kept and shown, logo lookup guarded', async
   assert.notEqual(again.body.token, made.body.token);
   assert.equal((await owner('/api/v1/logo/..%2Fsecret')).status, 400);
 });
+
+test('ntfy: what Home Assistant asks for', async () => {
+  const { token } = await setup();
+  for (const base of ['/ntfy', `/ntfy/${token}`]) {
+    const acc = await raw(`${base}/v1/account`, { method: 'GET' });
+    assert.equal(acc.status, 200);
+    assert.equal(acc.body.username, '*');
+    assert.ok(acc.body.stats && acc.body.limits);
+    assert.equal((await raw(`${base}/v1/version`, { method: 'GET' })).body.commit, 'howl');
+  }
+  // Token in the server address, any topic, JSON publish to the server address.
+  let r = await raw(`/ntfy/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic: 'homeassistant', message: 'Door open', title: 'Front', priority: 4 }) });
+  let m = await latest();
+  assert.deepEqual([r.status, m.title, m.message, m.priority], [200, 'Front', 'Door open', 1]);
+  // Token as the topic, plain server address.
+  r = await raw('/ntfy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic: token, message: 'Hi' }) });
+  assert.equal(r.status, 200);
+  // Attachment upload: PUT <server>/<topic> with the token in the server address.
+  r = await raw(`/ntfy/${token}/homeassistant`, { method: 'PUT', body: 'text', headers: { title: 'Up' } });
+  assert.equal(r.status, 200);
+});
