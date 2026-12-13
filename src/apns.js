@@ -37,6 +37,13 @@ export async function providerToken(env, now = Date.now()) {
 
 export function clearTokenCache() { jwtCache = null; }
 
+// A short fingerprint of an app's icon, so its link changes when the icon does.
+export function iconTag(icon) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < icon.length; i++) { h ^= icon.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+
 // Builds the APNs payload for one message. Priority follows Pushover:
 //   -1  quiet: shown, no sound (passive)       0  normal (silent during quiet hours)
 //    1  high: Time Sensitive, gets past Focus   2  emergency: critical alert if Apple has
@@ -62,6 +69,14 @@ export function apnsPayload(msg, { quiet = false, critical = false, base = '' } 
   if (msg.url_title) howl.url_title = msg.url_title;
   if (msg.receipt) howl.receipt = msg.receipt;
   if (msg.attachment && base) howl.image = `${base}/i/${msg.attachment}`;
+  // The sending app, so the iPhone can show its icon as the big picture with Dogear's icon
+  // small in the corner (a communication notification, like Pushover's).
+  if (msg.app_id && msg.app_name) {
+    howl.app = { id: msg.app_id, name: msg.app_name };
+    const icon = msg.app_icon || '';
+    if (icon.startsWith('data:image/') && base) howl.app.icon = `${base}/i/app/${msg.app_id}.${iconTag(icon)}.png`;
+    else if (icon && !icon.startsWith('data:')) howl.app.emoji = icon;
+  }
   return { aps, howl };
 }
 

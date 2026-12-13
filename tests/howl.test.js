@@ -489,3 +489,22 @@ test('ntfy: what Home Assistant asks for', async () => {
   r = await raw(`/ntfy/${token}/homeassistant`, { method: 'PUT', body: 'text', headers: { title: 'Up' } });
   assert.equal(r.status, 200);
 });
+
+test('iPhone payload carries the app icon for Pushover-style banners', async () => {
+  const icon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const p = apnsPayload({ id: 1, priority: 0, message: 'Hi', app_id: 'a1', app_name: 'Home Assistant', app_icon: icon }, { base: 'https://howl.test' });
+  assert.equal(p.howl.app.name, 'Home Assistant');
+  assert.match(p.howl.app.icon, /^https:\/\/howl\.test\/i\/app\/a1\.[a-f0-9]{8}\.png$/);
+  const e = apnsPayload({ id: 2, priority: 0, message: 'Hi', app_id: 'a2', app_name: 'Backups', app_icon: '💾' }, { base: 'https://howl.test' });
+  assert.equal(e.howl.app.emoji, '💾');
+  assert.equal(apnsPayload({ id: 3, priority: 0, message: 'Hi' }).howl.app, undefined);
+  // The icon link serves the picture, without sign-in.
+  const made = await owner('/api/v1/apps', { method: 'POST', body: { name: 'HA', icon } });
+  const url = apnsPayload({ id: 4, priority: 0, message: 'x', app_id: made.body.app.id, app_name: 'HA', app_icon: icon }, { base: '' }).howl.app;
+  const tag = apnsPayload({ id: 4, priority: 0, message: 'x', app_id: made.body.app.id, app_name: 'HA', app_icon: icon }, { base: 'http://localhost' }).howl.app.icon.split('/i/')[1];
+  assert.ok(url);
+  const res = await handle(local(`/i/${tag}`), env, undefined);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal((await handle(local(`/i/app/${made.body.app.id}.00000000.png`), env, undefined)).status, 404);
+});

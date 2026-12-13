@@ -194,7 +194,7 @@ export async function createMessage(env, ctx, { app, key, fields, attachment, no
   };
   const cols = Object.keys(row);
   const saved = await db.prepare(`INSERT INTO messages (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING id`).bind(...cols.map((c) => row[c])).first();
-  const full = { ...row, id: saved.id, app_name: app ? app.name : null };
+  const full = { ...row, id: saved.id, app_name: app ? app.name : null, app_icon: app ? app.icon : null };
   const work = (async () => {
     if (msg.priority > -2) await deliver(env, full, targets.devices, { quiet: quiet && msg.priority <= 0, now, fetchFn });
     if (msg.priority === 2) await wakePager(env, now + msg.retry * 1000);
@@ -311,7 +311,7 @@ export function receiptStatus(msg, user, now = Date.now()) {
 // history past keep_days. Returns when to run next.
 export async function runPager(env, { now = Date.now(), fetchFn = fetch } = {}) {
   const db = env.DB;
-  const { results } = await db.prepare(`SELECT m.*, a.name AS app_name FROM messages m LEFT JOIN apps a ON a.id = m.app_id
+  const { results } = await db.prepare(`SELECT m.*, a.name AS app_name, a.icon AS app_icon FROM messages m LEFT JOIN apps a ON a.id = m.app_id
     WHERE m.receipt IS NOT NULL AND m.priority = 2 AND m.acked_at IS NULL AND m.cancelled = 0 AND m.expire_at > ? LIMIT 50`).bind(now).all();
   let next = Infinity;
   for (const m of results) {

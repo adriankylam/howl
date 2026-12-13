@@ -6,7 +6,7 @@ import { router, json, error } from './lib/http.js';
 import { settings, setMeta, userKey, makeKey, sha256, people, forPerson, OWNER, DEFAULT_SETTINGS } from './db.js';
 import { SOUNDS, isSound } from './sounds.js';
 import { createMessage, readAttachment, acknowledge, deliver, wakePager, clearOnDevices, LIMITS } from './send.js';
-import { apnsReady } from './apns.js';
+import { apnsReady, iconTag } from './apns.js';
 import { vapidKeys, PUSH_HOSTS } from './webpush.js';
 
 async function body(req) { try { return await req.json(); } catch { return null; } }
@@ -537,6 +537,18 @@ async function knownDevices(env, ids) {
 }
 
 // Serves a picture by "<id>.<key>" (the key makes the link unguessable).
+// An app's icon picture (apps.icon is a data: URL), for the iPhone's notification. Only
+// with the right tag, which changes when the icon does.
+export async function appIconResponse(env, rest) {
+  const m = /^([A-Za-z0-9-]{1,40})\.([a-f0-9]{8})(?:\.png)?$/.exec(String(rest || ''));
+  if (!m) return error(404, 'not_found', 'Not found');
+  const app = await env.DB.prepare('SELECT icon FROM apps WHERE id = ?').bind(m[1]).first();
+  const d = app && /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(app.icon || '');
+  if (!d || iconTag(app.icon) !== m[2]) return error(404, 'not_found', 'Not found');
+  const bytes = Uint8Array.from(atob(d[2]), (c) => c.charCodeAt(0));
+  return new Response(bytes, { headers: { 'content-type': d[1], 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
+}
+
 export async function attachmentResponse(env, att) {
   const m = /^([a-f0-9]{16})\.([a-f0-9]{32})$/.exec(String(att || '').replace(/\.(jpg|jpeg|png|gif|webp)$/, ''));
   if (!m) return error(404, 'not_found', 'Not found');

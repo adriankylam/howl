@@ -1,6 +1,7 @@
 // Howl Worker: Pushover-style alerts for Adrian's apps and scripts.
 //   /1/*        the Pushover-compatible API (app token is the sign-in; Access bypassed)
 //   /i/<att>    a message's picture for the iPhone's notification (unguessable link; bypassed)
+//   /i/app/<app id>.<tag>.png   an app's icon picture, for the iPhone's notification (bypassed)
 //   /api/v1/*   the owner's API (Cloudflare Access), used by the web page
 //   anything else: static files from public/ (the web page, behind Access)
 // Also:
@@ -14,7 +15,7 @@ import { compatApi } from './compat.js';
 import { verifyAccess, signinReason, reasonCode } from './lib/access.js';
 import { ensureSchema } from './db.js';
 import { publicApi } from './papi.js';
-import { makeOwnerApi, attachmentResponse, systemApp } from './owner.js';
+import { makeOwnerApi, attachmentResponse, appIconResponse, systemApp } from './owner.js';
 import { createMessage, readAttachment } from './send.js';
 import { handleEmail } from './email.js';
 
@@ -63,6 +64,7 @@ export async function handle(request, env, ctx) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return error(405, 'method_not_allowed', 'Use GET');
     const fail = await schemaOr503(env);
     if (fail) return fail;
+    if (path.startsWith('/i/app/')) return appIconResponse(env, path.slice(7));
     return attachmentResponse(env, path.slice(3));
   }
 
