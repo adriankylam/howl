@@ -135,7 +135,7 @@ export function mountAlerts(el, opts) {
   const askText = opts.prompt || (async (text, value) => window.prompt(text, value));
   let tab = TABS.some(([k]) => k === opts.tab) ? opts.tab : 'alerts';
   let ov = null; // overview
-  let list = []; let more = false; let q = ''; let appFilter = ''; let loading = false;
+  let list = []; let more = false; let q = ''; let appFilter = ''; let personFilter = ''; let loading = false;
   let audio = null;
   let alive = true;
   let pick = null; // the picture chosen in the Send form
@@ -150,8 +150,14 @@ export function mountAlerts(el, opts) {
     try { return await request(method, path, data); } catch (err) { fail(err); throw err; }
   }
 
+  // Someone other than the owner (through Dogear) sees only Alerts, Devices and their key.
+  const isPerson = () => ov && ov.role === 'person';
+  const personName = (id) => { const p = (ov.people || []).find((x) => x.id === id); return p ? (p.owner ? 'you' : p.name) : 'someone removed'; };
   async function loadOverview() {
     ov = await request('GET', '/overview');
+    ov.people = ov.people || [];
+    $$('[data-tab=send],[data-tab=apps]', el).forEach((b) => { b.hidden = isPerson(); });
+    if (isPerson() && (tab === 'send' || tab === 'apps')) setTab('alerts');
     if (opts.onUnread) opts.onUnread(ov.unread);
     return ov;
   }
@@ -180,6 +186,7 @@ export function mountAlerts(el, opts) {
     if (!reset && list.length) params.set('before', list[list.length - 1].id);
     if (q) params.set('q', q);
     if (appFilter) params.set('app', appFilter);
+    if (personFilter) params.set('person', personFilter);
     try {
       const r = await request('GET', `/messages?${params}`);
       list = reset ? r.messages : list.concat(r.messages);
@@ -201,7 +208,8 @@ export function mountAlerts(el, opts) {
           <option value="">All apps</option><option value="howl"${appFilter === 'howl' ? ' selected' : ''}>Sent from the web</option>
           ${apps.map((a) => `<option value="${esc(a.id)}"${appFilter === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}
         </select>
-        <button type="button" class="hw-btn hw-ghost" data-act="clear">Clear…</button>
+        ${ov.people.length > 1 ? `<select data-in="person" aria-label="Show alerts for"><option value="">Everyone</option>${ov.people.map((p) => `<option value="${esc(p.id)}"${personFilter === p.id ? ' selected' : ''}>${esc(p.owner ? 'Just me' : p.name)}</option>`).join('')}</select>` : ''}
+        ${isPerson() ? '' : '<button type="button" class="hw-btn hw-ghost" data-act="clear">Clear…</button>'}
       </div>
       <div class="hw-list" aria-live="polite"></div>`;
     drawList();
@@ -235,13 +243,14 @@ export function mountAlerts(el, opts) {
     return `<article class="hw-alert${pending ? ' pending' : ''}${m.priority >= 1 ? ' high' : ''}${m.priority < 0 ? ' low' : ''}" data-id="${m.id}">
       ${iconHtml(app.icon, app.name)}
       <div class="hw-a-main">
-        <header><b class="hw-a-app">${esc(app.name)}</b>${badge}<time datetime="${new Date(m.ts).toISOString()}">${esc(when(m.ts))}</time><button type="button" class="hw-icon-btn hw-del" data-act="del" aria-label="Delete this alert" title="Delete">${SVG.trash}</button></header>
+        <header><b class="hw-a-app">${esc(app.name)}</b>${badge}<time datetime="${new Date(m.ts).toISOString()}">${esc(when(m.ts))}</time>${isPerson() ? '' : `<button type="button" class="hw-icon-btn hw-del" data-act="del" aria-label="Delete this alert" title="Delete">${SVG.trash}</button>`}</header>
         ${m.title ? `<h4>${esc(m.title)}</h4>` : ''}
+        ${ov.people.length > 1 && m.to && !(m.to.length === 1 && m.to[0] === 'owner') ? `<p class="hw-a-to hw-muted hw-small-text">To ${esc(m.to.map(personName).join(', '))}</p>` : ''}
         <div class="hw-a-text${m.monospace ? ' mono' : ''}">${text}</div>
         ${m.image ? `<a class="hw-a-pic" href="${esc(image(m.image))}" target="_blank" rel="noopener"><img src="${esc(image(m.image))}" alt="Picture" loading="lazy"></a>` : ''}
         ${m.url || pending || state || m.quiet ? `<footer>
           ${m.url ? `<a class="hw-btn hw-small" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${SVG.link}${esc(m.url_title || shortUrl(m.url))}</a>` : ''}
-          ${pending ? '<button type="button" class="hw-btn hw-small hw-primary" data-act="ack">Acknowledge</button><button type="button" class="hw-btn hw-small" data-act="cancel">Stop repeating</button>' : ''}
+          ${pending ? `<button type="button" class="hw-btn hw-small hw-primary" data-act="ack">Acknowledge</button>${isPerson() ? '' : '<button type="button" class="hw-btn hw-small" data-act="cancel">Stop repeating</button>'}` : ''}
           ${state}
           ${m.quiet ? '<span class="hw-muted" title="Arrived during quiet hours or while the app was muted">Silent</span>' : ''}
         </footer>` : ''}
@@ -253,7 +262,8 @@ export function mountAlerts(el, opts) {
   // ---------------- Send ----------------
   function drawSend() {
     const s = ov.settings;
-    const dev = ov.devices.filter((d) => d.enabled);
+    const dev = ov.devices.filter((d) => d.enabled && d.person === 'owner');
+    const others = ov.people.filter((p) => !p.owner);
     const sounds = Object.entries(ov.sounds);
     body.innerHTML = `
       <form class="hw-form hw-send" autocomplete="off">
@@ -282,7 +292,8 @@ export function mountAlerts(el, opts) {
         </div>
         <div class="hw-pic-preview" data-pic hidden></div>
         <fieldset class="hw-to"><legend>Send to</legend>
-          <label class="hw-check"><input type="radio" name="to" value="all" checked> All devices (${dev.length})</label>
+          <label class="hw-check"><input type="radio" name="to" value="all" checked> ${others.length ? 'You' : 'All devices'} (${dev.length} device${dev.length === 1 ? '' : 's'})</label>
+          ${others.map((p) => `<label class="hw-check"><input type="radio" name="to" value="u:${esc(p.key)}"> ${esc(p.name)} (${p.devices} device${p.devices === 1 ? '' : 's'})</label>`).join('')}
           ${ov.groups.map((g) => `<label class="hw-check"><input type="radio" name="to" value="g:${esc(g.key)}"> Group: ${esc(g.name)}</label>`).join('')}
           ${dev.length > 1 ? `<label class="hw-check"><input type="radio" name="to" value="pick"> Some devices</label><div class="hw-pick" data-pick hidden>${dev.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.name)}"> ${esc(d.name)}</label>`).join('')}</div>` : ''}
         </fieldset>
@@ -306,13 +317,14 @@ export function mountAlerts(el, opts) {
     if (f.get('app')) b.app = f.get('app');
     const to = f.get('to');
     if (to && to.startsWith('g:')) b.group = to.slice(2);
+    if (to && to.startsWith('u:')) b.user = to.slice(2);
     if (to === 'pick') b.device = f.getAll('dev').join(',');
     return b;
   }
 
   function curlFor(b) {
     const app = b.app ? ov.apps.find((a) => a.id === b.app) : null;
-    const lines = [`curl -s ${ov.api}/1/messages.json \\`, `  --form-string "token=${app && !app.system ? `<${app.name} token>` : '<app token>'}" \\`, `  --form-string "user=${b.group || ov.user_key}" \\`];
+    const lines = [`curl -s ${ov.api}/1/messages.json \\`, `  --form-string "token=${app && !app.system ? `<${app.name} token>` : '<app token>'}" \\`, `  --form-string "user=${b.user || b.group || ov.user_key}" \\`];
     for (const k of ['title', 'message', 'priority', 'sound', 'url', 'url_title', 'html', 'monospace', 'ttl', 'retry', 'expire', 'device']) {
       if (b[k] !== undefined && b[k] !== '' && !(k === 'priority' && b[k] === 0)) lines.push(`  --form-string "${k}=${String(b[k]).replace(/(["\\$`])/g, '\\$1')}" \\`);
     }
@@ -418,27 +430,54 @@ export function mountAlerts(el, opts) {
         ${ov.devices.length ? ov.devices.map(deviceRow).join('') : '<p class="hw-muted">No devices yet.</p>'}
         ${ios.length ? '' : '<p class="hw-muted">To add your iPhone, open the Dogear app, go to Alerts, and allow notifications.</p>'}
       </section>
+      ${isPerson() ? '' : `<section class="hw-card">
+        <div class="hw-head"><h3>People</h3><button type="button" class="hw-btn hw-small" data-act="new-person">Add person</button></div>
+        <p class="hw-muted">Each person has their own user key and devices, and sees only their own alerts. They sign in to Dogear with their email (invite them to a Dogear space first), and their iPhone signs up for alerts there.</p>
+        <div data-new-person hidden></div>
+        ${ov.people.map(personRow).join('')}
+      </section>
       <section class="hw-card">
         <div class="hw-head"><h3>Delivery groups</h3><button type="button" class="hw-btn hw-small" data-act="new-group">New group</button></div>
-        <p class="hw-muted">A group has its own key, used in place of your user key, and sends only to the devices in it.</p>
+        <p class="hw-muted">A group has its own key, used in place of a user key, and sends to the people and devices in it.</p>
         <div data-new-group hidden></div>
         ${ov.groups.map(groupRow).join('') || ''}
-      </section>`;
+      </section>`}`;
+  }
+
+  function personRow(p) {
+    return `<div class="hw-person" data-person="${esc(p.id)}">
+      <span class="hw-icon hw-letter" aria-hidden="true">${esc((p.owner ? 'You' : p.name).slice(0, 1).toUpperCase())}</span>
+      <div class="hw-app-main"><b>${esc(p.owner ? 'You' : p.name)}</b>
+        <span class="hw-muted hw-small-text">${p.owner ? 'Owner' : esc(p.email || 'No email yet: they can\'t sign in')} · ${p.devices} device${p.devices === 1 ? '' : 's'}</span>
+        <span class="hw-key hw-small-text"><code>${esc(p.key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(p.key)}" aria-label="Copy ${esc(p.name)}'s user key" title="Copy">${SVG.copy}</button></span></div>
+      <button type="button" class="hw-btn hw-small" data-act="person-edit">Edit</button>
+    </div>`;
+  }
+
+  function personEditor(p) {
+    return `<form class="hw-form" data-person-form="${p ? esc(p.id) : ''}">
+      <div class="hw-row">
+        <label>Name<input name="name" maxlength="60" value="${esc(p ? p.name : '')}" required></label>
+        ${p && p.owner ? '' : `<label><span>Email <span class="hw-muted">(the one they sign in to Dogear with)</span></span><input name="email" type="email" value="${esc(p ? p.email || '' : '')}" autocapitalize="off"></label>`}
+      </div>
+      <div class="hw-actions"><button type="submit" class="hw-btn hw-primary">${p ? 'Save' : 'Add person'}</button><button type="button" class="hw-btn hw-ghost" data-act="person-cancel">Cancel</button>${p ? '<button type="button" class="hw-btn" data-act="person-key">New key…</button>' : ''}${p && !p.owner ? '<button type="button" class="hw-btn hw-danger" data-act="person-delete">Remove…</button>' : ''}</div>
+    </form>`;
   }
 
   function deviceRow(d) {
     return `<div class="hw-dev${d.enabled ? '' : ' off'}" data-dev="${esc(d.id)}">
       <span class="hw-icon hw-emoji" aria-hidden="true">${d.kind === 'ios' ? '📱' : '💻'}</span>
-      <div class="hw-app-main"><b>${esc(d.name)}</b><span class="hw-muted hw-small-text">${d.kind === 'ios' ? `iPhone (Dogear)${d.apns_env === 'sandbox' ? ', test build' : ''}` : 'Browser'} · seen ${esc(ago(d.last_seen))}${d.enabled ? '' : ' · off'}${d.last_error ? ` · last error: ${esc(d.last_error)}` : ''}</span></div>
+      <div class="hw-app-main"><b>${esc(d.name)}</b><span class="hw-muted hw-small-text">${d.kind === 'ios' ? `iPhone (Dogear)${d.apns_env === 'sandbox' ? ', test build' : ''}` : 'Browser'} · seen ${esc(ago(d.last_seen))}${d.enabled ? '' : ' · off'}${d.last_error ? ` · last error: ${esc(d.last_error)}` : ''}</span>
+        ${ov.people.length > 1 ? `<label class="hw-inline hw-small-text">Gets alerts for <select data-in="dev-person">${ov.people.map((p) => `<option value="${esc(p.id)}"${d.person === p.id ? ' selected' : ''}>${esc(p.owner ? 'You' : p.name)}</option>`).join('')}</select></label>` : ''}</div>
       <button type="button" class="hw-btn hw-small" data-act="dev-test">Test</button>
       <button type="button" class="hw-btn hw-small" data-act="dev-menu">Edit</button>
     </div>`;
   }
 
   function groupRow(g) {
-    const names = ov.devices.filter((d) => g.devices.includes(d.id)).map((d) => d.name);
+    const names = [...ov.people.filter((p) => (g.people || []).includes(p.id)).map((p) => (p.owner ? 'You' : p.name)), ...ov.devices.filter((d) => g.devices.includes(d.id)).map((d) => d.name)];
     return `<div class="hw-group" data-group="${esc(g.key)}">
-      <div class="hw-app-main"><b>${esc(g.name)}</b><span class="hw-muted hw-small-text">${names.length ? esc(names.join(', ')) : 'No devices'}</span>
+      <div class="hw-app-main"><b>${esc(g.name)}</b><span class="hw-muted hw-small-text">${names.length ? esc(names.join(', ')) : 'Nobody yet'}</span>
       <span class="hw-key hw-small-text"><code>${esc(g.key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(g.key)}" aria-label="Copy the group key" title="Copy">${SVG.copy}</button></span></div>
       <button type="button" class="hw-btn hw-small" data-act="group-edit">Edit</button>
     </div>`;
@@ -447,7 +486,8 @@ export function mountAlerts(el, opts) {
   function groupEditor(g) {
     return `<form class="hw-form" data-group-form="${g ? esc(g.key) : ''}">
       <label>Name<input name="name" maxlength="60" value="${esc(g ? g.name : '')}" required></label>
-      <fieldset class="hw-to"><legend>Devices</legend>${ov.devices.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.id)}"${g && g.devices.includes(d.id) ? ' checked' : ''}> ${esc(d.name)}</label>`).join('') || '<p class="hw-muted">No devices yet.</p>'}</fieldset>
+      ${ov.people.length > 1 ? `<fieldset class="hw-to"><legend>People <span class="hw-muted">(all their devices)</span></legend>${ov.people.map((p) => `<label class="hw-check"><input type="checkbox" name="person" value="${esc(p.id)}"${g && (g.people || []).includes(p.id) ? ' checked' : ''}> ${esc(p.owner ? 'You' : p.name)}</label>`).join('')}</fieldset>` : ''}
+      <fieldset class="hw-to"><legend>${ov.people.length > 1 ? 'And these devices' : 'Devices'}</legend>${ov.devices.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.id)}"${g && g.devices.includes(d.id) ? ' checked' : ''}> ${esc(d.name)}</label>`).join('') || '<p class="hw-muted">No devices yet.</p>'}</fieldset>
       <div class="hw-actions"><button type="submit" class="hw-btn hw-primary">${g ? 'Save' : 'Create group'}</button><button type="button" class="hw-btn hw-ghost" data-act="group-cancel">Cancel</button>${g ? '<button type="button" class="hw-btn hw-danger" data-act="group-delete">Delete…</button>' : ''}</div>
     </form>`;
   }
@@ -472,6 +512,7 @@ export function mountAlerts(el, opts) {
         <label>Send as<select name="${px}app"><option value="">Email</option>${own.map((a) => `<option value="${esc(a.id)}"${o.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
         <label>Priority<select name="${px}priority">${PRIOS.map(([v, n]) => `<option value="${v}"${(o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
+      ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">You</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
       <div class="hw-row">
         <label>Sound<select name="${px}sound"><option value="">App or default sound</option>${Object.entries(ov.sounds).map(([k, n]) => `<option value="${k}"${o.sound === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <label>Title<select name="${px}title">${TITLES.map(([v, n]) => `<option value="${v}"${(o.title || 'subject') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -488,7 +529,7 @@ export function mountAlerts(el, opts) {
   }
   function readEmailFields(f, px) {
     return {
-      app: f.get(`${px}app`) || null, priority: Number(f.get(`${px}priority`) || 0), sound: f.get(`${px}sound`) || null,
+      key: f.get(`${px}key`) || null, app: f.get(`${px}app`) || null, priority: Number(f.get(`${px}priority`) || 0), sound: f.get(`${px}sound`) || null,
       title: f.get(`${px}title`) || 'subject', devices: f.getAll(`${px}dev`),
       html: f.get(`${px}html`) === 'on', mono: f.get(`${px}mono`) === 'on', strip: f.get(`${px}strip`) === 'on',
       attach: f.get(`${px}attach`) === 'on', url: f.get(`${px}url`) === 'on',
@@ -512,6 +553,16 @@ export function mountAlerts(el, opts) {
   }
 
   function drawSettings() {
+    if (isPerson()) {
+      body.innerHTML = `<section class="hw-card">
+        <h3>Your account</h3>
+        <p class="hw-muted">Signed in as ${esc(ov.person.name)}${ov.person.email ? ` (${esc(ov.person.email)})` : ''}.</p>
+        <label>User key</label>
+        <p class="hw-key"><code>${esc(ov.user_key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(ov.user_key)}" aria-label="Copy the user key" title="Copy">${SVG.copy}</button><button type="button" class="hw-btn hw-small hw-ghost" data-act="rotate-user">New key…</button></p>
+        <p class="hw-muted hw-small-text">Alerts sent with this key reach only your devices. Use it with an app token from Adrian, at <code>${esc(ov.api)}/1/messages.json</code>.</p>
+      </section>`;
+      return;
+    }
     const s = ov.settings;
     const sounds = Object.entries(ov.sounds);
     let zones = [];
@@ -641,6 +692,23 @@ export function mountAlerts(el, opts) {
       } else if (act === 'web-push') {
         await webPush.subscribe(async (subscription, name) => call('POST', '/devices/web', { subscription, name }));
         toast(el, 'This browser now gets alerts'); await loadOverview(); drawDevices();
+      } else if (act === 'new-person') {
+        const box = $('[data-new-person]', body); box.hidden = false; box.innerHTML = personEditor(null); $('input[name=name]', box).focus();
+      } else if (act === 'person-edit') {
+        const p = ov.people.find((x) => x.id === t.closest('[data-person]').dataset.person);
+        t.closest('[data-person]').insertAdjacentHTML('afterend', personEditor(p)); t.disabled = true;
+      } else if (act === 'person-cancel') drawDevices();
+      else if (act === 'person-key') {
+        const id = t.closest('[data-person-form]').dataset.personForm;
+        if (!await ask('Make a new user key? Anything using the old one stops reaching them until it is updated.')) return;
+        const r = await call('POST', `/people/${id}/key`, {});
+        if (id === 'owner') ov.user_key = r.key;
+        await loadOverview(); drawDevices(); toast(el, 'New key made');
+      } else if (act === 'person-delete') {
+        const id = t.closest('[data-person-form]').dataset.personForm;
+        const p = ov.people.find((x) => x.id === id);
+        if (!await ask(`Remove ${p.name}? Their devices stop getting alerts. Their past alerts stay in your history.`)) return;
+        await call('DELETE', `/people/${id}`); await loadOverview(); drawDevices();
       } else if (act === 'new-group') {
         const box = $('[data-new-group]', body); box.hidden = false; box.innerHTML = groupEditor(null);
       } else if (act === 'group-edit') {
@@ -664,6 +732,8 @@ export function mountAlerts(el, opts) {
   el.addEventListener('change', async (e) => {
     const t = e.target;
     if (t.dataset.in === 'app') { appFilter = t.value; loadList(); return; }
+    if (t.dataset.in === 'person') { personFilter = t.value; loadList(); return; }
+    if (t.dataset.in === 'dev-person') { await call('PATCH', `/devices/${t.closest('[data-dev]').dataset.dev}`, { person: t.value }); await loadOverview(); drawDevices(); return; }
     const form = t.closest('form');
     if (form && form.classList.contains('hw-send')) {
       if (t.name === 'priority') {
@@ -713,9 +783,16 @@ export function mountAlerts(el, opts) {
         if (mute === '0') b.muted_until = null; else if (mute) b.muted_until = Date.now() + Number(mute) * 1000;
         if (form.dataset.appForm) { await call('PATCH', `/apps/${form.dataset.appForm}`, b); await loadOverview(); drawApps(); }
         else { const r = await call('POST', '/apps', b); await loadOverview(); drawApps(); showToken(r.token, r.app.name); }
+      } else if (form.dataset.personForm !== undefined) {
+        const f = new FormData(form);
+        const b = { name: f.get('name').trim() };
+        if (f.has('email')) b.email = f.get('email').trim();
+        if (form.dataset.personForm) await call('PATCH', `/people/${form.dataset.personForm}`, b);
+        else { const r = await call('POST', '/people', b); toast(el, `${r.person.name} added. Give them their user key, or send to them from the Send tab.`); }
+        await loadOverview(); drawDevices();
       } else if (form.dataset.groupForm !== undefined) {
         const f = new FormData(form);
-        const b = { name: f.get('name').trim(), devices: f.getAll('dev') };
+        const b = { name: f.get('name').trim(), devices: f.getAll('dev'), people: f.getAll('person') };
         if (form.dataset.groupForm) await call('PATCH', `/groups/${form.dataset.groupForm}`, b); else await call('POST', '/groups', b);
         await loadOverview(); drawDevices();
       } else if (form.classList.contains('hw-settings')) {

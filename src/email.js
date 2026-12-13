@@ -143,7 +143,7 @@ export async function handleEmail(message, env, ctx) {
       if (type && bytes.length <= LIMITS.attachment) { attachment = { bytes, type }; break; }
     }
   }
-  const r = await createMessage(env, ctx, { app, fields, attachment });
+  const r = await createMessage(env, ctx, { app, key: cfg.key || undefined, fields, attachment });
   if (!r.status) message.setReject(`Howl could not use this email: ${r.errors.join('; ')}`);
   return r;
 }

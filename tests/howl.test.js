@@ -388,3 +388,70 @@ test('webhooks understand common shapes', async () => {
   assert.equal((await raw('/hook/nope', { method: 'POST', body: 'x' })).status, 401);
   assert.deepEqual(fromWebhook({ title: 'T', message: 'M', priority: 1 }).priority, 1);
 });
+
+test('people: own keys, devices and alerts', async () => {
+  const { token, user } = await setup();
+  const add = await owner('/api/v1/people', { method: 'POST', body: { name: 'Kai', email: 'Kai@Example.com' } });
+  assert.equal(add.status, 200);
+  const kai = add.body.person;
+  assert.match(kai.key, /^u[a-z0-9]{29}$/);
+  assert.equal((await owner('/api/v1/people', { method: 'POST', body: { name: 'Dup', email: 'kai@example.com' } })).status, 409);
+
+  // Kai's phone signs up through Dogear (HowlApp with x-howl-person).
+  const app = new HowlApp(ctx, env);
+  const as = (path, init = {}) => app.fetch(new Request(`https://howl.internal${path}`, { ...init, headers: { 'x-howl-person': 'kai@example.com', 'content-type': 'application/json', ...(init.headers || {}) } }));
+  const dev = await (await as('/api/v1/devices/ios', { method: 'POST', body: JSON.stringify({ token: 'cd'.repeat(32), name: 'Kai iPhone' }) })).json();
+  assert.equal(dev.device.person, kai.id);
+  assert.equal((await app.fetch(new Request('https://howl.internal/api/v1/overview', { headers: { 'x-howl-person': 'nobody@example.com' } }))).status, 403);
+  assert.equal((await as('/api/v1/apps', { method: 'POST', body: '{}' })).status, 403);
+  assert.equal((await as('/api/v1/people', { method: 'POST', body: '{}' })).status, 403);
+
+  // Kai's key reaches only Kai's phone; the owner's key only the owner's.
+  pushes = [];
+  assert.equal((await form('/1/messages.json', { token, user: kai.key, message: 'for Kai' })).status, 200);
+  assert.deepEqual(pushes.map((p) => p.url.split('/').pop()), ['cd'.repeat(32)]);
+  pushes = [];
+  await form('/1/messages.json', { token, user, message: 'for Adrian' });
+  assert.deepEqual(pushes.map((p) => p.url.split('/').pop()), ['ab'.repeat(32)]);
+
+  // Kai sees only their alert; the owner sees both, each marked with who it was for.
+  const kaiList = await (await as('/api/v1/messages')).json();
+  assert.deepEqual(kaiList.messages.map((m) => m.message), ['for Kai']);
+  const all = (await owner('/api/v1/messages')).body.messages;
+  assert.deepEqual(all.map((m) => [m.message, m.to]), [['for Adrian', ['owner']], ['for Kai', [kai.id]]]);
+  const adriansOnly = (await owner('/api/v1/messages?person=owner')).body.messages;
+  assert.deepEqual(adriansOnly.map((m) => m.message), ['for Adrian']);
+  // Kai can't open or acknowledge Adrian's alert.
+  const adriansId = all[0].id;
+  assert.equal((await as(`/api/v1/messages/${adriansId}`)).status, 404);
+  assert.equal((await as(`/api/v1/messages/${adriansId}/ack`, { method: 'POST', body: '{}' })).status, 404);
+  // Unread counts are each person's own, and reading yours leaves theirs.
+  assert.equal((await (await as('/api/v1/pending')).json()).unread, 1);
+  await owner('/api/v1/messages/read', { method: 'POST', body: {} });
+  assert.equal((await (await as('/api/v1/pending')).json()).unread, 1);
+  assert.equal((await owner('/api/v1/pending')).body.unread, 0);
+
+  // A group with Kai in it reaches Kai's phone plus a named device.
+  const ov = (await owner('/api/v1/overview')).body;
+  assert.equal(ov.people.length, 2);
+  assert.equal(ov.people.find((p) => p.id === kai.id).devices, 1);
+  const adrianPhone = ov.devices.find((d) => d.person === 'owner').id;
+  const g = (await owner('/api/v1/groups', { method: 'POST', body: { name: 'Family', people: [kai.id], devices: [adrianPhone] } })).body.group;
+  pushes = [];
+  await form('/1/messages.json', { token, user: g.key, message: 'dinner' });
+  assert.equal(pushes.length, 2);
+  assert.equal((await (await as('/api/v1/messages')).json()).messages[0].message, 'dinner');
+
+  // Kai can make a new key for themselves; removing Kai removes their phone.
+  const nk = await (await as('/api/v1/user-key', { method: 'POST', body: '{}' })).json();
+  assert.notEqual(nk.user_key, kai.key);
+  assert.equal(await userKey(env.DB), user);
+  await owner(`/api/v1/people/${kai.id}`, { method: 'DELETE' });
+  assert.equal((await owner('/api/v1/overview')).body.devices.length, 1);
+  assert.equal((await owner(`/api/v1/people/owner`, { method: 'DELETE' })).status, 400);
+});
+
+test('the user key from before people is kept', async () => {
+  await setMeta(env.DB, 'user_key', 'uoldkey2345678923456789234567x');
+  assert.equal(await userKey(env.DB), 'uoldkey2345678923456789234567x');
+});

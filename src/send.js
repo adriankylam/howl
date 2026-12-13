@@ -1,6 +1,6 @@
 // Sending: check a message (Pushover's rules and limits), keep it in the history, push it to
 // each device, and repeat emergency alerts until someone acknowledges them.
-import { settings, userKey, sha256 } from './db.js';
+import { settings, userKey, sha256, OWNER } from './db.js';
 import { apnsReady, apnsPayload, sendApns } from './apns.js';
 import { sendWebPush } from './webpush.js';
 import { isSound } from './sounds.js';
@@ -95,23 +95,41 @@ export async function appForToken(db, token) {
   return db.prepare('SELECT * FROM apps WHERE token_hash = ?').bind(await sha256(token)).first();
 }
 
-// Which devices a user or group key reaches (optionally only the named ones).
+// Which devices a user or group key reaches (optionally only the named ones), and which
+// people the message is for. A user key is one person's devices; a group key is the devices
+// and people in it.
 export async function resolveTargets(db, key, names = []) {
+  await userKey(db); // makes the owner's row on first use
   const { results: devices } = await db.prepare('SELECT * FROM devices WHERE enabled = 1 ORDER BY created').all();
   let pool = null;
-  if (key === await userKey(db)) pool = devices;
+  let who = [];
+  const person = /^u[a-z0-9]{29}$/.test(key || '') ? await db.prepare('SELECT id FROM people WHERE key = ?').bind(key).first() : null;
+  if (person) { pool = devices.filter((d) => d.person === person.id); who = [person.id]; }
   else if (/^g[a-z0-9]{29}$/.test(key || '')) {
-    const g = await db.prepare('SELECT devices FROM groups WHERE key = ?').bind(key).first();
-    if (g) { const ids = new Set(JSON.parse(g.devices || '[]')); pool = devices.filter((d) => ids.has(d.id)); }
+    const g = await db.prepare('SELECT devices, people FROM groups WHERE key = ?').bind(key).first();
+    if (g) {
+      const ids = new Set(JSON.parse(g.devices || '[]'));
+      const members = new Set(JSON.parse(g.people || '[]'));
+      pool = devices.filter((d) => ids.has(d.id) || members.has(d.person));
+      who = [...new Set([...members, ...pool.map((d) => d.person)])];
+    }
   }
   if (!pool) return { error: 'user identifier is invalid' };
   if (names.length) {
     const want = new Set(names.map((n) => n.toLowerCase()));
     const picked = pool.filter((d) => want.has(d.name.toLowerCase()));
     if (!picked.length) return { error: 'device name is not valid for user' };
-    return { devices: picked, names: picked.map((d) => d.name) };
+    return { devices: picked, names: picked.map((d) => d.name), people: who };
   }
-  return { devices: pool, names: null };
+  return { devices: pool, names: null, people: who };
+}
+
+// The devices a stored message goes to again (emergency repeats).
+async function devicesFor(db, m) {
+  const ids = m.people ? m.people.slice(1, -1).split(',') : [OWNER];
+  const { results } = await db.prepare(`SELECT * FROM devices WHERE enabled = 1 AND person IN (${ids.map(() => '?').join(',')}) ORDER BY created`).bind(...ids).all();
+  const names = m.targets ? new Set(JSON.parse(m.targets).map((n) => n.toLowerCase())) : null;
+  return names ? results.filter((d) => names.has(d.name.toLowerCase())) : results;
 }
 
 // Quiet hours in the owner's time zone. start > end means overnight (22:00 to 07:00).
@@ -172,7 +190,7 @@ export async function createMessage(env, ctx, { app, key, fields, attachment, no
     tags: msg.tags.length ? `,${msg.tags.join(',')},` : null,
     receipt: msg.priority === 2 ? receiptKey() : null, retry: msg.priority === 2 ? msg.retry : null,
     expire_at: msg.priority === 2 ? now + msg.expire * 1000 : null, callback: msg.priority === 2 ? msg.callback : null,
-    quiet: quiet ? 1 : 0,
+    quiet: quiet ? 1 : 0, people: targets.people.length ? `,${targets.people.join(',')},` : null,
   };
   const cols = Object.keys(row);
   const saved = await db.prepare(`INSERT INTO messages (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING id`).bind(...cols.map((c) => row[c])).first();
@@ -299,8 +317,7 @@ export async function runPager(env, { now = Date.now(), fetchFn = fetch } = {}) 
   for (const m of results) {
     const due = (m.last_sent || m.created) + m.retry * 1000;
     if (due <= now + 1000) {
-      const t = await resolveTargets(db, await userKey(db), m.targets ? JSON.parse(m.targets) : []);
-      if (!t.error) await deliver(env, m, t.devices, { now, fetchFn });
+      await deliver(env, m, await devicesFor(db, m), { now, fetchFn });
       const again = now + m.retry * 1000;
       if (again < m.expire_at) next = Math.min(next, again);
     } else next = Math.min(next, due);

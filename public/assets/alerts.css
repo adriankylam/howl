@@ -83,7 +83,7 @@
 .hw-head h3 { margin: 0; }
 .hw-key { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
 .hw-key code, .hw-doc code, .hw-card p code { font: 13px/1.4 var(--mini-mono, ui-monospace, monospace); background: var(--mini-surface-2); padding: 2px 6px; border-radius: 6px; overflow-wrap: anywhere; }
-.hw-app, .hw-dev, .hw-group { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--mini-line); }
+.hw-app, .hw-dev, .hw-group, .hw-person { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--mini-line); }
 .hw-app-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .hw-dev.off { opacity: .6; }
 .hw-app-edit, .hw-card .hw-form { padding: 12px; margin: 6px 0 10px; border-radius: 10px; background: var(--mini-surface-2); }
@@ -114,3 +114,6 @@
 .hw-connect > span { font-weight: 500; font-size: 14px; }
 .hw-connect .hw-key { margin: 2px 0; }
 .hw-connect small { display: block; }
+.hw .hw-app-main label.hw-inline { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.hw .hw-app-main label.hw-inline > select { flex: 0 1 auto; padding: 2px 6px; font-size: 13px; width: auto; min-height: 0; }
+.hw-a-to { margin: 0 0 2px; }

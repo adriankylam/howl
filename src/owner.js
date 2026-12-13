@@ -3,7 +3,7 @@
 //   - howl.adrianlam.com in a browser, behind Cloudflare Access (src/worker.js checks it)
 //   - Dogear's Alerts tab, over the HowlApp service binding (Dogear checks its own owner)
 import { router, json, error } from './lib/http.js';
-import { settings, setMeta, userKey, makeKey, sha256, DEFAULT_SETTINGS } from './db.js';
+import { settings, setMeta, userKey, makeKey, sha256, people, forPerson, OWNER, DEFAULT_SETTINGS } from './db.js';
 import { SOUNDS, isSound } from './sounds.js';
 import { createMessage, readAttachment, acknowledge, deliver, wakePager, clearOnDevices, LIMITS } from './send.js';
 import { apnsReady } from './apns.js';
@@ -28,7 +28,7 @@ function appOut(a) {
 }
 
 function deviceOut(d) {
-  return { id: d.id, name: d.name, kind: d.kind, enabled: !!d.enabled, created: d.created, last_seen: d.last_seen, last_error: d.last_error, fails: d.fails, apns_env: d.apns_env };
+  return { id: d.id, person: d.person || OWNER, name: d.name, kind: d.kind, enabled: !!d.enabled, created: d.created, last_seen: d.last_seen, last_error: d.last_error, fails: d.fails, apns_env: d.apns_env };
 }
 
 export function messageOut(m) {
@@ -39,8 +39,28 @@ export function messageOut(m) {
     devices: m.targets ? JSON.parse(m.targets) : null, delivered: m.delivered ? JSON.parse(m.delivered) : null,
     image: m.attachment || null, receipt: m.receipt, retry: m.retry, expire_at: m.expire_at,
     acked_at: m.acked_at, acked_by: m.acked_by, cancelled: !!m.cancelled, read: !!m.read, quiet: !!m.quiet,
-    tags: m.tags ? m.tags.slice(1, -1).split(',') : [],
+    tags: m.tags ? m.tags.slice(1, -1).split(',') : [], to: m.people ? m.people.slice(1, -1).split(',') : [OWNER],
   };
+}
+
+// The person a request is for: ctx.person when Dogear names someone other than the owner,
+// else the owner (who also manages everything).
+const me = (ctx) => (ctx && ctx.person ? ctx.person : null);
+const whoId = (ctx) => (me(ctx) ? me(ctx).id : OWNER);
+function personOut(p, devices = []) {
+  return { id: p.id, name: p.name, email: p.email, key: p.key, owner: p.id === OWNER, created: p.created, devices: devices.filter((d) => (d.person || OWNER) === p.id).length };
+}
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+async function mine(env, ctx, id) {
+  const m = await env.DB.prepare(`${SELECT_MSG} WHERE m.id = ?`).bind(Number(id)).first();
+  if (!m) return null;
+  if (!me(ctx)) return m;
+  return (m.people || `,${OWNER},`).includes(`,${me(ctx).id},`) ? m : null;
+}
+async function myDevice(env, ctx, id) {
+  const d = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(id).first();
+  if (!d || (me(ctx) && d.person !== me(ctx).id)) return null;
+  return d;
 }
 
 const SELECT_MSG = 'SELECT m.*, a.name AS app_name, a.icon AS app_icon FROM messages m LEFT JOIN apps a ON a.id = m.app_id';
@@ -67,21 +87,38 @@ export function makeOwnerApi() {
       return json({ ok: true, apns: apnsReady(env), last24h: row.n, devices: results.length, failing: results.filter((d) => d.fails > 0 || !d.enabled).map((d) => d.name) });
     },
 
-    'GET /api/v1/overview': async (req, env) => {
+    'GET /api/v1/overview': async (req, env, ctx) => {
       const db = env.DB;
-      const [apps, devices, groups, unread, s, key] = await Promise.all([
+      const p = me(ctx);
+      if (p) {
+        const f = forPerson(p.id, 'people');
+        const [devices, unread, s] = await Promise.all([
+          db.prepare('SELECT * FROM devices WHERE person = ? ORDER BY created').bind(p.id).all(),
+          db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE read = 0 AND ${f.sql}`).bind(f.arg).first(),
+          settings(db),
+        ]);
+        return json({
+          role: 'person', person: { id: p.id, name: p.name, email: p.email }, user_key: p.key,
+          settings: { ...s, email: { ...DEFAULT_SETTINGS.email, on: false } }, sounds: SOUNDS, limits: LIMITS, apns: apnsReady(env), critical: env.HOWL_CRITICAL === '1',
+          email: null, api: (env.PUBLIC_URL || 'https://howl.adrianlam.com').replace(/\/$/, ''),
+          apps: [], devices: devices.results.map(deviceOut), groups: [], people: [], unread: unread.n,
+        });
+      }
+      const key = await userKey(db);
+      const f = forPerson(OWNER, 'people');
+      const [apps, devices, groups, unread, s, everyone] = await Promise.all([
         db.prepare('SELECT * FROM apps ORDER BY system, name').all(),
         db.prepare('SELECT * FROM devices ORDER BY created').all(),
         db.prepare('SELECT * FROM groups ORDER BY name').all(),
-        db.prepare('SELECT COUNT(*) AS n FROM messages WHERE read = 0').first(),
-        settings(db), userKey(db),
+        db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE read = 0 AND ${f.sql}`).bind(f.arg).first(),
+        settings(db), people(db),
       ]);
       return json({
         user_key: key, settings: s, sounds: SOUNDS, limits: LIMITS, apns: apnsReady(env), critical: env.HOWL_CRITICAL === '1',
         email: s.email.address || env.EMAIL_ADDRESS || null, api: (env.PUBLIC_URL || 'https://howl.adrianlam.com').replace(/\/$/, ''),
         apps: apps.results.map(appOut), devices: devices.results.map(deviceOut),
-        groups: groups.results.map((g) => ({ key: g.key, name: g.name, devices: JSON.parse(g.devices || '[]') })),
-        unread: unread.n,
+        groups: groups.results.map((g) => ({ key: g.key, name: g.name, devices: JSON.parse(g.devices || '[]'), people: JSON.parse(g.people || '[]') })),
+        people: everyone.map((p) => personOut(p, devices.results)), role: 'owner', unread: unread.n,
       });
     },
 
@@ -89,6 +126,8 @@ export function makeOwnerApi() {
     'GET /api/v1/messages': async (req, env, ctx, p, url) => {
       const where = [];
       const args = [];
+      const person = me(ctx) ? me(ctx).id : url.searchParams.get('person');
+      if (person) { const f = forPerson(person); where.push(f.sql); args.push(f.arg); }
       const before = Number(url.searchParams.get('before') || 0);
       if (before) { where.push('m.id < ?'); args.push(before); }
       const app = url.searchParams.get('app');
@@ -107,7 +146,7 @@ export function makeOwnerApi() {
     },
 
     'GET /api/v1/messages/:id': async (req, env, ctx, { id }) => {
-      const m = await env.DB.prepare(`${SELECT_MSG} WHERE m.id = ?`).bind(Number(id)).first();
+      const m = await mine(env, ctx, id);
       return m ? json(messageOut(m)) : error(404, 'not_found', 'That alert is gone');
     },
 
@@ -122,7 +161,7 @@ export function makeOwnerApi() {
       }
       const att = await readAttachment(b);
       if (att.error) return error(400, 'bad_attachment', att.error);
-      const key = b.group ? String(b.group) : undefined;
+      const key = b.user || b.group ? String(b.user || b.group) : undefined;
       const r = await createMessage(env, ctx, { app, key, fields: b, attachment: att });
       if (!r.status) return error(r.http || 400, 'invalid', r.errors.join('; '), { extra: { errors: r.errors } });
       return json({ ok: true, id: r.id, receipt: r.receipt || null });
@@ -130,6 +169,7 @@ export function makeOwnerApi() {
 
     'POST /api/v1/messages/:id/ack': async (req, env, ctx, { id }) => {
       const b = await body(req) || {};
+      if (!await mine(env, ctx, id)) return error(404, 'not_found', 'That alert is gone');
       const r = await acknowledge(env, ctx, { id: Number(id), by: b.device || 'web' });
       return r.ok ? json(r) : error(404, 'not_found', 'That alert is gone');
     },
@@ -143,12 +183,14 @@ export function makeOwnerApi() {
       return json({ ok: true });
     },
 
-    'POST /api/v1/messages/read': async (req, env) => {
+    // Marks your own alerts read (the owner seeing someone else's leaves them unread for them).
+    'POST /api/v1/messages/read': async (req, env, ctx) => {
       const b = await body(req) || {};
+      const f = forPerson(whoId(ctx), 'people');
       if (Array.isArray(b.ids) && b.ids.length) {
         const ids = b.ids.slice(0, 200).map(Number).filter(Number.isInteger);
-        await env.DB.prepare(`UPDATE messages SET read = 1 WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).run();
-      } else await env.DB.prepare('UPDATE messages SET read = 1 WHERE read = 0').run();
+        await env.DB.prepare(`UPDATE messages SET read = 1 WHERE ${f.sql} AND id IN (${ids.map(() => '?').join(',')})`).bind(f.arg, ...ids).run();
+      } else await env.DB.prepare(`UPDATE messages SET read = 1 WHERE read = 0 AND ${f.sql}`).bind(f.arg).run();
       return json({ ok: true });
     },
 
@@ -176,7 +218,14 @@ export function makeOwnerApi() {
     },
 
     // A message's picture, for the history (owner only; the phone uses /i/<id>.<key>).
-    'GET /api/v1/i/:att': async (req, env, ctx, { att }) => attachmentResponse(env, att),
+    'GET /api/v1/i/:att': async (req, env, ctx, { att }) => {
+      if (me(ctx)) {
+        const f = forPerson(me(ctx).id, 'people');
+        const ok = await env.DB.prepare(`SELECT 1 FROM messages WHERE attachment = ? AND ${f.sql}`).bind(String(att).replace(/\.(jpg|jpeg|png|gif|webp)$/, ''), f.arg).first();
+        if (!ok) return error(404, 'not_found', 'That picture is gone');
+      }
+      return attachmentResponse(env, att);
+    },
 
     'GET /api/v1/glances': async (req, env) => {
       const { results } = await env.DB.prepare('SELECT * FROM glances').all();
@@ -237,7 +286,8 @@ export function makeOwnerApi() {
 
     // ---- Devices ----
     // The Dogear app signs its iPhone up (and again whenever iOS gives it a new token).
-    'POST /api/v1/devices/ios': async (req, env) => {
+    'POST /api/v1/devices/ios': async (req, env, ctx) => {
+      const person = whoId(ctx);
       const b = await body(req) || {};
       const token = String(b.token || '');
       if (!/^[0-9a-f]{32,200}$/i.test(token)) return error(400, 'bad_token', 'That is not an APNs device token');
@@ -245,15 +295,16 @@ export function makeOwnerApi() {
       const now = Date.now();
       const existing = await env.DB.prepare("SELECT * FROM devices WHERE apns = ? OR (kind = 'ios' AND id = ?)").bind(token, String(b.id || '')).first();
       if (existing) {
-        await env.DB.prepare('UPDATE devices SET apns = ?, apns_env = ?, last_seen = ?, enabled = 1, fails = 0, last_error = NULL WHERE id = ?').bind(token, envName, now, existing.id).run();
-        return json({ device: deviceOut({ ...existing, apns: token, apns_env: envName, enabled: 1, last_seen: now, fails: 0, last_error: null }) });
+        // The same phone signed in as someone else now gets their alerts instead.
+        await env.DB.prepare('UPDATE devices SET apns = ?, apns_env = ?, last_seen = ?, enabled = 1, fails = 0, last_error = NULL, person = ? WHERE id = ?').bind(token, envName, now, person, existing.id).run();
+        return json({ device: deviceOut({ ...existing, apns: token, apns_env: envName, enabled: 1, last_seen: now, fails: 0, last_error: null, person }) });
       }
       const fail = await roomFor(env);
       if (fail) return fail;
       const id = crypto.randomUUID().slice(0, 8);
       const name = await freeName(env, cleanName(b.name) || 'iPhone');
-      await env.DB.prepare("INSERT INTO devices (id, name, kind, apns, apns_env, created, last_seen) VALUES (?, ?, 'ios', ?, ?, ?, ?)").bind(id, name, token, envName, now, now).run();
-      return json({ device: deviceOut({ id, name, kind: 'ios', enabled: 1, created: now, last_seen: now, fails: 0, apns_env: envName }) });
+      await env.DB.prepare("INSERT INTO devices (id, name, kind, apns, apns_env, created, last_seen, person) VALUES (?, ?, 'ios', ?, ?, ?, ?, ?)").bind(id, name, token, envName, now, now, person).run();
+      return json({ device: deviceOut({ id, name, kind: 'ios', enabled: 1, created: now, last_seen: now, fails: 0, apns_env: envName, person }) });
     },
 
     'GET /api/v1/push/key': async (req, env) => json({ key: (await vapidKeys(env.DB)).pub }),
@@ -284,8 +335,13 @@ export function makeOwnerApi() {
 
     'PATCH /api/v1/devices/:id': async (req, env, ctx, { id }) => {
       const b = await body(req) || {};
-      const d = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(id).first();
+      const d = await myDevice(env, ctx, id);
       if (!d) return error(404, 'not_found', 'That device is gone');
+      let person = d.person;
+      if (b.person !== undefined && !me(ctx)) {
+        if (!await env.DB.prepare('SELECT 1 FROM people WHERE id = ?').bind(String(b.person)).first()) return error(400, 'bad_person', 'That person is gone');
+        person = String(b.person);
+      }
       let name = d.name;
       if (b.name !== undefined) {
         name = cleanName(b.name);
@@ -294,19 +350,21 @@ export function makeOwnerApi() {
         if (clash) return error(409, 'name_taken', 'Another device has that name');
       }
       const enabled = b.enabled !== undefined ? (b.enabled ? 1 : 0) : d.enabled;
-      await env.DB.prepare('UPDATE devices SET name = ?, enabled = ? WHERE id = ?').bind(name, enabled, id).run();
-      return json({ device: deviceOut({ ...d, name, enabled }) });
+      await env.DB.prepare('UPDATE devices SET name = ?, enabled = ?, person = ? WHERE id = ?').bind(name, enabled, person, id).run();
+      return json({ device: deviceOut({ ...d, name, enabled, person }) });
     },
 
     'DELETE /api/v1/devices/:id': async (req, env, ctx, { id }) => {
+      if (!await myDevice(env, ctx, id)) return json({ ok: true });
       await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(id).run();
       return json({ ok: true });
     },
 
     'POST /api/v1/devices/:id/test': async (req, env, ctx, { id }) => {
-      const d = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(id).first();
+      const d = await myDevice(env, ctx, id);
       if (!d) return error(404, 'not_found', 'That device is gone');
-      const r = await createMessage(env, null, { fields: { title: 'Howl', message: `Alerts work on ${d.name}.`, device: d.name } });
+      const owner = await env.DB.prepare('SELECT key FROM people WHERE id = ?').bind(d.person || OWNER).first();
+      const r = await createMessage(env, null, { key: owner ? owner.key : undefined, fields: { title: 'Howl', message: `Alerts work on ${d.name}.`, device: d.name } });
       if (!r.status) return error(400, 'invalid', r.errors.join('; '));
       const after = await env.DB.prepare('SELECT delivered FROM messages WHERE id = ?').bind(r.id).first();
       const fresh = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(id).first();
@@ -320,8 +378,10 @@ export function makeOwnerApi() {
       const name = String(b.name || '').trim().slice(0, 60);
       if (!name) return error(400, 'bad_name', 'Give the group a name');
       const key = makeKey('g');
-      await env.DB.prepare('INSERT INTO groups (key, name, devices, created) VALUES (?, ?, ?, ?)').bind(key, name, JSON.stringify(await knownDevices(env, b.devices)), Date.now()).run();
-      return json({ group: { key, name, devices: await knownDevices(env, b.devices) } });
+      const devices = await knownDevices(env, b.devices);
+      const members = await knownPeople(env, b.people);
+      await env.DB.prepare('INSERT INTO groups (key, name, devices, people, created) VALUES (?, ?, ?, ?, ?)').bind(key, name, JSON.stringify(devices), JSON.stringify(members), Date.now()).run();
+      return json({ group: { key, name, devices, people: members } });
     },
 
     'PATCH /api/v1/groups/:key': async (req, env, ctx, { key }) => {
@@ -330,8 +390,9 @@ export function makeOwnerApi() {
       if (!g) return error(404, 'not_found', 'That group is gone');
       const name = b.name !== undefined ? String(b.name).trim().slice(0, 60) || g.name : g.name;
       const devices = b.devices !== undefined ? await knownDevices(env, b.devices) : JSON.parse(g.devices);
-      await env.DB.prepare('UPDATE groups SET name = ?, devices = ? WHERE key = ?').bind(name, JSON.stringify(devices), key).run();
-      return json({ group: { key, name, devices } });
+      const members = b.people !== undefined ? await knownPeople(env, b.people) : JSON.parse(g.people || '[]');
+      await env.DB.prepare('UPDATE groups SET name = ?, devices = ?, people = ? WHERE key = ?').bind(name, JSON.stringify(devices), JSON.stringify(members), key).run();
+      return json({ group: { key, name, devices, people: members } });
     },
 
     'DELETE /api/v1/groups/:key': async (req, env, ctx, { key }) => {
@@ -358,16 +419,71 @@ export function makeOwnerApi() {
       return json({ settings: next });
     },
 
-    'POST /api/v1/user-key': async (req, env) => {
+    // A new user key for you (or, through Dogear, for the person signed in).
+    'POST /api/v1/user-key': async (req, env, ctx) => {
+      await userKey(env.DB);
       const key = makeKey('u');
-      await setMeta(env.DB, 'user_key', key);
+      await env.DB.prepare('UPDATE people SET key = ? WHERE id = ?').bind(key, whoId(ctx)).run();
+      if (!me(ctx)) await setMeta(env.DB, 'user_key', key);
       return json({ user_key: key });
     },
 
+    // ---- People (owner only) ----
+    'POST /api/v1/people': async (req, env) => {
+      const b = await body(req) || {};
+      const name = String(b.name || '').trim().slice(0, 60);
+      const email = String(b.email || '').trim().toLowerCase();
+      if (!name) return error(400, 'bad_name', 'Give them a name');
+      if (email && !EMAIL.test(email)) return error(400, 'bad_email', 'That email address doesn\'t look right');
+      const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM people').first();
+      if (n >= 50) return error(409, 'too_many', 'Up to 50 people');
+      if (email && await env.DB.prepare('SELECT 1 FROM people WHERE email = ?').bind(email).first()) return error(409, 'email_taken', 'Someone already has that email');
+      const id = `p${crypto.randomUUID().slice(0, 7)}`;
+      const key = makeKey('u');
+      await env.DB.prepare('INSERT INTO people (id, name, email, key, created) VALUES (?, ?, ?, ?, ?)').bind(id, name, email || null, key, Date.now()).run();
+      return json({ person: personOut({ id, name, email: email || null, key, created: Date.now() }) });
+    },
+
+    'PATCH /api/v1/people/:id': async (req, env, ctx, { id }) => {
+      const b = await body(req) || {};
+      const p = await env.DB.prepare('SELECT * FROM people WHERE id = ?').bind(id).first();
+      if (!p) return error(404, 'not_found', 'That person is gone');
+      const name = b.name !== undefined ? String(b.name).trim().slice(0, 60) || p.name : p.name;
+      let email = p.email;
+      if (b.email !== undefined && id !== OWNER) {
+        email = String(b.email || '').trim().toLowerCase() || null;
+        if (email && !EMAIL.test(email)) return error(400, 'bad_email', 'That email address doesn\'t look right');
+        if (email && await env.DB.prepare('SELECT 1 FROM people WHERE email = ? AND id != ?').bind(email, id).first()) return error(409, 'email_taken', 'Someone already has that email');
+      }
+      await env.DB.prepare('UPDATE people SET name = ?, email = ? WHERE id = ?').bind(name, email, id).run();
+      return json({ person: personOut({ ...p, name, email }) });
+    },
+
+    'POST /api/v1/people/:id/key': async (req, env, ctx, { id }) => {
+      if (!await env.DB.prepare('SELECT 1 FROM people WHERE id = ?').bind(id).first()) return error(404, 'not_found', 'That person is gone');
+      const key = makeKey('u');
+      await env.DB.prepare('UPDATE people SET key = ? WHERE id = ?').bind(key, id).run();
+      if (id === OWNER) await setMeta(env.DB, 'user_key', key);
+      return json({ key });
+    },
+
+    // Removes someone and their devices. Their past alerts stay in your history.
+    'DELETE /api/v1/people/:id': async (req, env, ctx, { id }) => {
+      if (id === OWNER) return error(400, 'owner', 'You can\'t remove yourself');
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM devices WHERE person = ?').bind(id),
+        env.DB.prepare('DELETE FROM people WHERE id = ?').bind(id),
+      ]);
+      return json({ ok: true });
+    },
+
     // Kennel's Needs-you check and the Home tab: what is waiting.
-    'GET /api/v1/pending': async (req, env) => {
-      const { results } = await env.DB.prepare(`${SELECT_MSG} WHERE m.priority = 2 AND m.acked_at IS NULL AND m.cancelled = 0 AND m.expire_at > ? ORDER BY m.id DESC LIMIT 20`).bind(Date.now()).all();
-      const unread = await env.DB.prepare('SELECT COUNT(*) AS n FROM messages WHERE read = 0').first();
+    // (Yours only: someone else's emergencies don't count here.)
+    'GET /api/v1/pending': async (req, env, ctx) => {
+      const f = forPerson(whoId(ctx));
+      const { results } = await env.DB.prepare(`${SELECT_MSG} WHERE m.priority = 2 AND m.acked_at IS NULL AND m.cancelled = 0 AND m.expire_at > ? AND ${f.sql} ORDER BY m.id DESC LIMIT 20`).bind(Date.now(), f.arg).all();
+      const g = forPerson(whoId(ctx), 'people');
+      const unread = await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE read = 0 AND ${g.sql}`).bind(g.arg).first();
       return json({ emergencies: results.map(messageOut), unread: unread.n });
     },
   });
@@ -387,6 +503,12 @@ async function freeName(env, base) {
 async function roomFor(env) {
   const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM devices').first();
   return n >= MAX_DEVICES ? error(409, 'too_many', `Up to ${MAX_DEVICES} devices. Remove one first.`) : null;
+}
+
+async function knownPeople(env, ids) {
+  const { results } = await env.DB.prepare('SELECT id FROM people').all();
+  const all = new Set(results.map((r) => r.id));
+  return [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((id) => all.has(id));
 }
 
 async function knownDevices(env, ids) {
@@ -424,6 +546,7 @@ function emailOptions(b, cur) {
     strip: b.strip !== undefined ? !!b.strip : cur.strip !== false,
     attach: b.attach !== undefined ? !!b.attach : cur.attach !== false,
     url: b.url !== undefined ? !!b.url : !!cur.url,
+    key: b.key !== undefined ? (/^[ug][a-z0-9]{29}$/.test(String(b.key || '')) ? String(b.key) : null) : cur.key ?? null,
   };
 }
 export function emailSettings(b, cur) {

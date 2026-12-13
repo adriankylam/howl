@@ -97,9 +97,29 @@ export class HowlApp extends WorkerEntrypoint {
     if (!url.pathname.startsWith('/api/v1/')) return error(404, 'not_found', 'Not found');
     const fail = await schemaOr503(this.env);
     if (fail) return fail;
-    return (await owner(request, this.env, this.ctx)) || error(404, 'not_found', 'Not found');
+    // Someone other than the owner, signed in to Dogear: Dogear names them by email. They
+    // reach only their own alerts, devices and key.
+    const email = (request.headers.get('x-howl-person') || '').trim().toLowerCase();
+    if (!email) return (await owner(request, this.env, this.ctx)) || error(404, 'not_found', 'Not found');
+    const person = await this.env.DB.prepare('SELECT * FROM people WHERE email = ?').bind(email).first();
+    if (!person) return error(403, 'not_added', `Howl alerts aren't set up for ${email} yet. Ask Adrian to add you under Devices > People.`);
+    if (!PERSON_PATHS.some(([m, re]) => m === request.method && re.test(url.pathname))) return error(403, 'owner_only', 'Only Adrian can change that');
+    const ctx = this.ctx;
+    return (await owner(request, this.env, { waitUntil: (p) => ctx.waitUntil(p), person })) || error(404, 'not_found', 'Not found');
   }
 }
+
+// What a person (not the owner) may use through Dogear. Each handler keeps them to their own.
+const PERSON_PATHS = [
+  ['GET', /^\/api\/v1\/(overview|messages|pending|push\/key)$/],
+  ['GET', /^\/api\/v1\/messages\/\d+$/],
+  ['GET', /^\/api\/v1\/i\/[a-f0-9.]+$/],
+  ['POST', /^\/api\/v1\/messages\/(\d+\/ack|read)$/],
+  ['POST', /^\/api\/v1\/(devices\/ios|user-key)$/],
+  ['POST', /^\/api\/v1\/devices\/[\w-]+\/test$/],
+  ['PATCH', /^\/api\/v1\/devices\/[\w-]+$/],
+  ['DELETE', /^\/api\/v1\/devices\/[\w-]+$/],
+];
 
 // Other Workers (Kennel's uptime, cost guard and backup alerts): send without a token. The
 // sender's name becomes an app in the history.

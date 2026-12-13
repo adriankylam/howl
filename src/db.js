@@ -9,7 +9,8 @@
 //   messages     the history, plus emergency receipts (receipt, retry, expire, ack, callback)
 //   attachments  one picture per message, served at /i/<id>.<key>
 //   glances      the latest glance data (title, text, subtext, count, percent) for widgets
-//   meta         schema version, user key, settings, VAPID keys
+//   people       who gets alerts: the owner and anyone they add, each with a user key
+//   meta         schema version, settings, VAPID keys (and the user key before people)
 
 const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -38,7 +39,16 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, key TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS glances (
      device TEXT PRIMARY KEY, title TEXT, text TEXT, subtext TEXT, count INTEGER, percent INTEGER, updated INTEGER NOT NULL);`,
+  // 2: more than one person. Each has a user key and their own devices; a message lists the
+  // people it went to (",owner,p1,"; NULL on older rows = the owner). Groups can hold people.
+  `CREATE TABLE IF NOT EXISTS people (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, key TEXT NOT NULL UNIQUE, created INTEGER NOT NULL);
+   ALTER TABLE devices ADD COLUMN person TEXT NOT NULL DEFAULT 'owner';
+   ALTER TABLE messages ADD COLUMN people TEXT;
+   ALTER TABLE groups ADD COLUMN people TEXT NOT NULL DEFAULT '[]'`,
 ];
+
+export const OWNER = 'owner';
 
 let ready = null;
 
@@ -82,16 +92,28 @@ export async function sha256(text) {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// The one user key (made on first use). Kept in plain text like Pushover's: on its own it
-// can't send anything; sending needs an app token too.
+// The owner's user key (made on first use; the people row 'owner' holds it). Kept in plain
+// text like Pushover's: on its own it can't send anything; sending needs an app token too.
 export async function userKey(db) {
-  let key = await getMeta(db, 'user_key');
-  if (!key) {
-    key = makeKey('u');
-    await db.prepare("INSERT INTO meta (key, value) VALUES ('user_key', ?) ON CONFLICT(key) DO NOTHING").bind(JSON.stringify(key)).run();
-    key = await getMeta(db, 'user_key');
-  }
-  return key;
+  const row = await db.prepare('SELECT key FROM people WHERE id = ?').bind(OWNER).first();
+  if (row) return row.key;
+  const key = (await getMeta(db, 'user_key')) || makeKey('u');
+  await db.prepare('INSERT INTO people (id, name, email, key, created) VALUES (?, ?, NULL, ?, ?) ON CONFLICT DO NOTHING').bind(OWNER, 'You', key, Date.now()).run();
+  return (await db.prepare('SELECT key FROM people WHERE id = ?').bind(OWNER).first()).key;
+}
+
+// Everyone, owner first.
+export async function people(db) {
+  await userKey(db);
+  const { results } = await db.prepare("SELECT * FROM people ORDER BY id != 'owner', name").all();
+  return results;
+}
+
+// SQL that keeps messages sent to one person (older rows without people are the owner's).
+export function forPerson(id, col = 'm.people') {
+  return id === OWNER
+    ? { sql: `(${col} IS NULL OR ${col} LIKE ?)`, arg: `%,${OWNER},%` }
+    : { sql: `${col} LIKE ?`, arg: `%,${id},%` };
 }
 
 export const DEFAULT_SETTINGS = {
