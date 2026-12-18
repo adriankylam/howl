@@ -572,7 +572,7 @@ function emailOptions(b, cur) {
   return {
     app: b.app !== undefined ? (b.app ? String(b.app).slice(0, 40) : null) : cur.app ?? null,
     senders: cleanList(b.senders, 50, (x) => x.toLowerCase().slice(0, 200)) ?? cur.senders ?? [],
-    priority: pick('priority', (v) => [-2, -1, 0, 1, 2].includes(Number(v)), Number) ?? 0,
+    priority: pick('priority', (v) => [-2, -1, 0, 1].includes(Number(v)), Number) ?? 0,
     sound: b.sound !== undefined ? (b.sound && isSound(b.sound) ? b.sound : null) : cur.sound ?? null,
     devices: cleanList(b.devices, 20, (x) => x.slice(0, 40)) ?? cur.devices ?? [],
     title: pick('title', (v) => EMAIL_TITLES.includes(v)) ?? 'subject',

@@ -1,5 +1,5 @@
 // Offline: the shared engine caches the page shell (never /api/, /1/ or /i/).
-self.MINI_SW = { name: 'howl', version: 'v1', pages: ['/'], files: ['/manifest.webmanifest'] };
+self.MINI_SW = { name: 'howl', version: 'v2', pages: ['/'], files: ['/manifest.webmanifest'] };
 importScripts('/shared/mini-sw.1.0.0.js');
 
 // Alerts in this browser (Web Push from the Howl Worker).

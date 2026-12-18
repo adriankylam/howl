@@ -542,7 +542,7 @@ export function mountAlerts(el, opts) {
     return `
       <div class="hw-row">
         <label>Send as<select name="${px}app"><option value="">Email</option>${own.map((a) => `<option value="${esc(a.id)}"${o.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-        <label>Priority<select name="${px}priority">${PRIOS.map(([v, n]) => `<option value="${v}"${(o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Priority<select name="${px}priority">${PRIOS.filter(([v]) => v < 2).map(([v, n]) => `<option value="${v}"${Math.min(1, o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
       ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">${esc(nm(ov.people.find((p) => p.owner)))}</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
       <div class="hw-row">
@@ -557,7 +557,7 @@ export function mountAlerts(el, opts) {
         ${ck('attach', 'Attach the first picture', o.attach !== false)}
         ${ck('url', 'Use the first link as the alert\'s link', o.url)}
       </fieldset>
-      <label><span>Only from these senders <span class="hw-muted">(one per line; @example.com for a whole domain; empty = ${alias ? 'same as your main address' : 'anyone'})</span></span><textarea name="${px}senders" rows="2">${esc((o.senders || []).join('\n'))}</textarea></label>`;
+      <label><span>Only from these senders <span class="hw-muted">(one per line; @example.com for a whole domain; * for anyone; empty = ${alias ? 'same as your main address' : 'only you'}. Senders must pass their mail server's SPF or DKIM check. Email can't send emergencies.)</span></span><textarea name="${px}senders" rows="2">${esc((o.senders || []).join('\n'))}</textarea></label>`;
   }
   function readEmailFields(f, px) {
     return {
@@ -572,7 +572,7 @@ export function mountAlerts(el, opts) {
   function aliasBlock(a, i) {
     const px = `a${i}_`;
     aliasSeq = Math.max(aliasSeq, i + 1);
-    const pr = PRIOS.find(([v]) => v === (a.priority ?? 0));
+    const pr = PRIOS.find(([v]) => v === Math.min(1, a.priority ?? 0));
     return `<details class="hw-alias" data-alias="${px}"${a.name ? '' : ' open'}>
       <summary><b>${esc(a.name || 'New alias')}</b>${a.name ? ` <span class="hw-muted">${esc(plusAddr(a.name))} · ${esc(pr ? pr[1].split(' (')[0] : 'Normal')}${a.on === false ? ' · off' : ''}</span>` : ''}</summary>
       <div class="hw-row">

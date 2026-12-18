@@ -288,9 +288,9 @@ test('pager deletes old history', async () => {
 test('email to an alias uses its settings', async () => {
   const { app } = await setup();
   const dev = (await owner('/api/v1/overview')).body.devices[0].name;
-  await owner('/api/v1/settings', { method: 'PUT', body: { email: { address: 'howl@example.com', aliases: [{ name: 'backups', app: app.id, priority: 1, sound: 'siren', title: 'both', url: true, devices: [dev] }] } } });
-  const mail = (to, from = 'bob@example.com') => {
-    const raw = `From: Bob <${from}>\r\nTo: ${to}\r\nSubject: Disk full\r\nContent-Type: text/plain\r\n\r\nSee https://x.test/disk\r\n\r\nOn Mon, Bob wrote:\r\n> old\r\n`;
+  await owner('/api/v1/settings', { method: 'PUT', body: { email: { address: 'howl@example.com', senders: ['@example.com'], aliases: [{ name: 'backups', app: app.id, priority: 1, sound: 'siren', title: 'both', url: true, devices: [dev] }] } } });
+  const mail = (to, from = 'bob@example.com', auth = `mx.cloudflare.net; dkim=pass header.d=${from.split('@')[1]}; spf=pass smtp.mailfrom=${from}`) => {
+    const raw = `${auth ? `Authentication-Results: ${auth}\r\n` : ''}From: Bob <${from}>\r\nTo: ${to}\r\nSubject: Disk full\r\nContent-Type: text/plain\r\n\r\nSee https://x.test/disk\r\n\r\nOn Mon, Bob wrote:\r\n> old\r\n`;
     const m = { from, to, raw: new Blob([raw]).stream(), rawSize: raw.length, rejected: null, setReject(r) { this.rejected = r; } };
     return m;
   };
@@ -312,6 +312,33 @@ test('email to an alias uses its settings', async () => {
   await handleEmail(m3, env, ctx);
   assert.equal(m3.rejected, null);
   assert.equal((await owner('/api/v1/messages')).body.messages[0].priority, -1);
+  // Email can't send an emergency: +p2 arrives as High.
+  const m4 = mail('howl+p2@example.com');
+  await handleEmail(m4, env, ctx);
+  assert.equal(m4.rejected, null);
+  assert.equal((await owner('/api/v1/messages')).body.messages[0].priority, 1);
+  // A sender that isn't listed, and a listed sender whose domain didn't pass SPF or DKIM.
+  const m5 = mail('howl@example.com', 'eve@evil.test');
+  await handleEmail(m5, env, ctx);
+  assert.equal(m5.rejected, 'This sender is not allowed to send Howl alerts');
+  const m6 = mail('howl@example.com', 'bob@example.com', 'mx.cloudflare.net; dkim=fail header.d=example.com; spf=softfail smtp.mailfrom=bob@example.com');
+  await handleEmail(m6, env, ctx);
+  assert.equal(m6.rejected, 'Howl could not check who sent this email');
+  // A forged pass lower down doesn't count: only Cloudflare's header at the top does.
+  const m7 = mail('howl@example.com', 'bob@example.com', 'mx.cloudflare.net; spf=fail smtp.mailfrom=bob@example.com\r\nAuthentication-Results: fake; dkim=pass header.d=example.com');
+  await handleEmail(m7, env, ctx);
+  assert.equal(m7.rejected, 'Howl could not check who sent this email');
+});
+
+test('email senders: empty list = owner only, * = anyone', async () => {
+  const { allowed, senderVerified } = await import('../src/email.js');
+  assert.equal(allowed([], 'me@x.test', 'Me@x.test'), true);
+  assert.equal(allowed([], 'eve@x.test', 'me@x.test'), false);
+  assert.equal(allowed([], 'eve@x.test', ''), false);
+  assert.equal(allowed(['*'], 'eve@x.test', 'me@x.test'), true);
+  assert.equal(allowed(['@x.test'], 'bob@x.test'), true);
+  assert.equal(senderVerified('mx; dmarc=pass header.from=x.test.evil', 'a@x.test'), false);
+  assert.equal(senderVerified('mx; dmarc=pass header.from=x.test', 'a@x.test'), true);
 });
 
 async function raw(path, init = {}) {

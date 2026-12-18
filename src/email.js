@@ -9,10 +9,13 @@
 //                                  formatting (Settings > Email > Aliases). <alias>@ needs its
 //                                  own Email Routing rule (or a catch-all); the + form needs none.
 // Options after a + override the alias for one email:
-//   +p-2 … +p2     priority
+//   +p-2 … +p1     priority (email can't send emergencies: +p2 and an alias set to
+//                  Emergency arrive as High, so a stray or forged email can't page all night)
 //   +<sound>       sound, e.g. +siren
 //   +<app name>    send as that app (when no alias has the name)
-// Emergencies (p2) repeat every 60 s for an hour unless the alias says otherwise.
+// Who may send: the alias's or main address's sender list; an empty list means the owner
+// (ALLOWED_EMAIL) only, and * means anyone. The sender must also pass Cloudflare's own SPF
+// or DKIM check for their domain (senderVerified), so a forged From is turned away.
 import PostalMime from 'postal-mime';
 import { settings, userKey } from './db.js';
 import { createMessage, sniffImage, LIMITS } from './send.js';
@@ -89,7 +92,36 @@ export function titleFor(mail, from, how) {
   return t.slice(0, LIMITS.title);
 }
 
-const allowed = (list, from) => !list.length || list.some((x) => from === x || (x.startsWith('@') && from.endsWith(x)));
+// Empty list = the owner only; '*' = anyone; '@example.com' = a whole domain.
+export function allowed(list, from, ownerEmail = '') {
+  const l = (list || []).map((x) => String(x).toLowerCase());
+  if (!l.length) return !!ownerEmail && from === String(ownerEmail).trim().toLowerCase();
+  return l.some((x) => x === '*' || from === x || (x.startsWith('@') && from.endsWith(x)));
+}
+
+// The first Authentication-Results header in the raw message: Cloudflare Email Routing adds
+// its own at the TOP, so one lower down could have been written by the sender (same rule as
+// Paws parcels mail).
+export function topAuthResults(rawText) {
+  const i = rawText.search(/\r?\n\r?\n/);
+  const head = (i < 0 ? rawText : rawText.slice(0, i)).replace(/\r?\n[ \t]+/g, ' ');
+  const line = head.split(/\r?\n/).find((l) => /^authentication-results:/i.test(l));
+  return line ? line.replace(/^authentication-results:\s*/i, '') : '';
+}
+
+// Accept the sender when SPF passed for their domain, or DKIM passed with their domain, or
+// DMARC passed for it.
+export function senderVerified(results, from) {
+  const domain = String(from || '').split('@')[1]?.toLowerCase();
+  if (!domain || !results) return false;
+  const r = String(results).toLowerCase();
+  const ok = (d) => d === domain || domain.endsWith(`.${d}`);
+  if ([...r.matchAll(/dkim=pass[^;]*?header\.(?:d|i)=@?([a-z0-9.-]+)/g)].some((x) => ok(x[1]))) return true;
+  const spf = /spf=pass[^;]*?smtp\.mailfrom=(?:[^@;\s]*@)?([a-z0-9.-]+)/.exec(r);
+  if (spf && (spf[1] === domain || spf[1].endsWith(`.${domain}`))) return true;
+  const dmarc = /dmarc=pass[^;]*?header\.from=([a-z0-9.-]+)/.exec(r);
+  return !!dmarc && dmarc[1] === domain;
+}
 
 export async function handleEmail(message, env, ctx) {
   const s = await settings(env.DB);
@@ -104,9 +136,12 @@ export async function handleEmail(message, env, ctx) {
   if (!alias && addr.base !== main && addr.base !== key) { message.setReject('No such Howl address'); return { ok: false }; }
   const cfg = { ...e, ...(alias || {}) };
   const senders = alias && alias.senders && alias.senders.length ? alias.senders : e.senders;
-  if (!allowed(senders, from)) { message.setReject('This sender is not allowed to send Howl alerts'); return { ok: false }; }
+  if (!allowed(senders, from, env.ALLOWED_EMAIL)) { message.setReject('This sender is not allowed to send Howl alerts'); return { ok: false }; }
   if (message.rawSize > 5_000_000) { message.setReject('Too large'); return { ok: false }; }
-  const mail = await PostalMime.parse(message.raw);
+  const raw = await new Response(message.raw).arrayBuffer();
+  const head = new TextDecoder().decode(raw.slice(0, 65536));
+  if (!senderVerified(topAuthResults(head), from)) { message.setReject('Howl could not check who sent this email'); return { ok: false }; }
+  const mail = await PostalMime.parse(raw);
 
   let app = null;
   for (const w of rest) {
@@ -116,7 +151,7 @@ export async function handleEmail(message, env, ctx) {
   if (!app && cfg.app) app = await env.DB.prepare('SELECT * FROM apps WHERE id = ?').bind(cfg.app).first();
   if (!app) app = await systemApp(env.DB, 'Email');
 
-  const priority = addr.priority ?? (Number.isInteger(cfg.priority) ? cfg.priority : 0);
+  const priority = Math.min(1, addr.priority ?? (Number.isInteger(cfg.priority) ? cfg.priority : 0));
   const html = cfg.html ? htmlFromEmail(mail, cfg) : null;
   const fields = {
     title: titleFor(mail, from, cfg.title),
@@ -133,7 +168,6 @@ export async function handleEmail(message, env, ctx) {
     if (m && m[0].length <= LIMITS.url) fields.url = m[0];
   }
   if (cfg.ttl) fields.ttl = cfg.ttl;
-  if (priority === 2) { fields.retry = cfg.retry || 60; fields.expire = cfg.expire || 3600; }
 
   let attachment = null;
   if (cfg.attach !== false) {
