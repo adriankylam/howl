@@ -60,8 +60,24 @@ Gotify or ntfy server or a webhook at an address you choose, so Howl speaks thos
 | ntfy | server `https://howl.adrianlam.com/ntfy` | topic = token, or token as access token / password |
 | Webhook | `https://howl.adrianlam.com/hook/APP_TOKEN` | in the address |
 
-Webhooks understand Slack, Discord, Grafana, Alertmanager, Uptime Kuma, GitHub and plain
-`{title, message}`. Any of them take `?priority=`, `?sound=`, `?device=` and `?user=`.
+Webhooks understand Slack, Discord, Grafana, Alertmanager, Uptime Kuma, GitHub, Apprise and
+plain `{title, message}`. Any of them take `?priority=`, `?sound=`, `?device=` and `?user=`.
+
+### SABnzbd (and other Apprise apps)
+
+SABnzbd's own Pushover option is locked to api.pushover.net, but it has Apprise built in.
+In SABnzbd: **Config > Notifications > Apprise**, tick **Enable Apprise notifications**, and
+put this in **URLs**:
+
+```
+jsons://howl.adrianlam.com/hook/APP_TOKEN
+```
+
+Tick the events you want, Save, then **Test Notification**. Apprise's type sets the
+priority: "failure" (Job failed, Error) is high (1, Time Sensitive), the rest normal. Add
+Howl's options with a `-` in front (Apprise's rule for query values):
+`jsons://howl.adrianlam.com/hook/APP_TOKEN?-sound=siren&-priority=-1`. SABnzbd can also give
+an event its own URL, for example a quieter one for "Added NZB".
 
 ## How it works
 

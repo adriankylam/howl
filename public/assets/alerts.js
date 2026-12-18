@@ -414,6 +414,7 @@ export function mountAlerts(el, opts) {
       ${row('Gotify', `${ov.api}/gotify`, `Server address. Application token: <code>${esc(token)}</code>`)}
       ${row('ntfy', `${ov.api}/ntfy/${token}`, 'Server <code>' + esc(ov.api) + '/ntfy</code> and topic = the token. Or any topic, with the token as the access token or password.')}
       ${row('Webhook', `${ov.api}/hook/${token}`, 'POST any JSON or text. Slack, Discord, Grafana, Alertmanager, Uptime Kuma and GitHub formats are understood.')}
+      ${row('Apprise (SABnzbd)', `${String(ov.api).replace(/^http/, 'json')}/hook/${token}`, 'For SABnzbd (Config &gt; Notifications &gt; Apprise) and other apps that take Apprise URLs. Failed jobs and errors arrive as high priority.')}
       ${row('Pushover API', `${ov.api}/1/messages.json`, `For apps that let you change the Pushover address. User key <code>${esc(ov.user_key)}</code>.`)}
     </div>`;
   }

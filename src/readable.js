@@ -6,6 +6,9 @@
 
 const pickStr = (o, ...keys) => { for (const k of keys) { const v = k.split('.').reduce((x, p) => (x == null ? x : x[p]), o); if (typeof v === 'string' && v.trim()) return v.trim(); if (typeof v === 'number') return String(v); } return ''; };
 
+// Apprise's notify types as Howl priorities.
+const APPRISE_TYPES = { info: 0, success: 0, warning: 0, failure: 1 };
+
 // Title, message, link and priority from the JSON shapes apps commonly send.
 export function fromWebhook(body, headers = new Headers()) {
   if (typeof body === 'string' || body == null) return { message: String(body || '').trim() };
@@ -43,6 +46,13 @@ export function fromWebhook(body, headers = new Headers()) {
   if (body.content !== undefined || Array.isArray(body.embeds)) {
     const e = (body.embeds || [])[0] || {};
     return { title: pickStr(e, 'title') || pickStr(body, 'username'), message: [pickStr(body, 'content'), pickStr(e, 'description')].filter(Boolean).join('\n'), url: pickStr(e, 'url') };
+  }
+  // Apprise's JSON (json:// and jsons://) and form (form://) services: {version, title,
+  // message, type}. SABnzbd, Bazarr, Changedetection and others send through Apprise. The type
+  // sets the priority: failures (SABnzbd's "Job failed", "Error") are high, the rest normal.
+  const type = typeof body.type === 'string' ? body.type.toLowerCase() : '';
+  if (APPRISE_TYPES[type] !== undefined && (body.version !== undefined || headers.get('user-agent')?.match(/apprise|sabnzbd/i))) {
+    return { title: pickStr(body, 'title'), message: pickStr(body, 'message', 'body') || pickStr(body, 'title'), priority: APPRISE_TYPES[type] };
   }
   // Slack (text, or the text in blocks/attachments) and plain shapes.
   const blocks = Array.isArray(body.blocks) ? body.blocks.map((x) => pickStr(x, 'text.text')).filter(Boolean).join('\n') : '';

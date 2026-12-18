@@ -389,6 +389,28 @@ test('webhooks understand common shapes', async () => {
   assert.deepEqual(fromWebhook({ title: 'T', message: 'M', priority: 1 }).priority, 1);
 });
 
+test('SABnzbd through Apprise (jsons://howl/hook/<token>)', async () => {
+  const { token } = await setup();
+  const apprise = (type, title, message, q = '') => raw(`/hook/${token}${q}`, { method: 'POST', body: JSON.stringify({ version: '1.0', title, message, attachments: [], type }), headers: { 'content-type': 'application/json', 'user-agent': 'SABnzbd' } });
+  let r = await apprise('success', 'Download Completed', 'Ubuntu.24.04.iso');
+  assert.equal(r.status, 200);
+  let m = await latest();
+  assert.deepEqual([m.title, m.message, m.priority], ['Download Completed', 'Ubuntu.24.04.iso', 0]);
+  await apprise('failure', 'Download Failed', 'Broken.nzb - Unpacking failed');
+  m = await latest();
+  assert.deepEqual([m.title, m.message, m.priority], ['Download Failed', 'Broken.nzb - Unpacking failed', 1]);
+  // Apprise's -name=value options arrive as ?name=value and win.
+  await apprise('failure', 'Warning', 'Disk nearly full', '?priority=-1&sound=none');
+  m = await latest();
+  assert.equal(m.priority, -1);
+  // Apprise's form:// service.
+  await raw(`/hook/${token}`, { method: 'POST', body: new URLSearchParams({ version: '1.0', title: 'Error', message: 'Server down', type: 'failure' }) });
+  m = await latest();
+  assert.deepEqual([m.title, m.message, m.priority], ['Error', 'Server down', 1]);
+  // A plain body that happens to have a type field isn't treated as Apprise.
+  assert.equal(fromWebhook({ title: 'T', message: 'M', type: 'failure' }).priority, undefined);
+});
+
 test('people: own keys, devices and alerts', async () => {
   const { token, user } = await setup();
   const add = await owner('/api/v1/people', { method: 'POST', body: { name: 'Kai', email: 'Kai@Example.com' } });
