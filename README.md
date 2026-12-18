@@ -33,7 +33,7 @@ Make an app (and its token) under **Apps** on the web page; the user key is show
 | User and group keys, `/1/users/validate.json`, `/1/groups/:key.json` | Yes (groups are sets of devices) |
 | Glances (`/1/glances.json`) | Yes: a Dogear widget shows them |
 | Quiet hours, per-app mute | Yes (Settings, Apps) |
-| Email to alert | Yes: `howl@adrianlam.com`, options after a `+` (`howl+p1+siren@...`, `howl+kennel@...`) |
+| Email to alert | Yes: `howl@lamaservers.com`, options after a `+` (`howl+p1+siren@...`, `howl+kennel@...`) |
 | Message history | Yes, kept 90 days by default |
 | Desktop alerts | Web Push in any browser (Devices > Get alerts in this browser) |
 | Critical alerts through silent mode | After Apple grants the entitlement (then set `HOWL_CRITICAL` to `1`); until then emergency alerts are Time Sensitive |

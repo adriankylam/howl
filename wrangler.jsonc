@@ -21,7 +21,7 @@
   "vars": {
     "APNS_TOPIC": "com.adrianlam.dogear",
     "PUBLIC_URL": "https://howl.adrianlam.com",
-    "EMAIL_ADDRESS": "howl@adrianlam.com",
+    "EMAIL_ADDRESS": "howl@lamaservers.com",
     // "1" once Apple grants the Critical Alerts entitlement (emergency alerts then sound
     // through silent mode and Focus).
     "HOWL_CRITICAL": "0"
