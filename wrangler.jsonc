@@ -22,9 +22,9 @@
     "APNS_TOPIC": "com.adrianlam.dogear",
     "PUBLIC_URL": "https://howl.adrianlam.com",
     "EMAIL_ADDRESS": "howl@lamaservers.com",
-    // "1" once Apple grants the Critical Alerts entitlement (emergency alerts then sound
-    // through silent mode and Focus).
-    "HOWL_CRITICAL": "0"
+    // "1": Apple granted Critical Alerts, so emergency alerts sound through silent mode and
+    // Focus on iPhones that allowed them ("0" sends them as Time Sensitive instead).
+    "HOWL_CRITICAL": "1"
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "howl", "database_id": "91f64bbd-ec3f-419d-ac12-aa9753d5afc2" }

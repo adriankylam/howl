@@ -36,7 +36,7 @@ Make an app (and its token) under **Apps** on the web page; the user key is show
 | Email to alert | Yes: `howl@lamaservers.com`, options after a `+` (`howl+p1+siren@...`, `howl+kennel@...`) |
 | Message history | Yes, kept 90 days by default |
 | Desktop alerts | Web Push in any browser (Devices > Get alerts in this browser) |
-| Critical alerts through silent mode | After Apple grants the entitlement (then set `HOWL_CRITICAL` to `1`); until then emergency alerts are Time Sensitive |
+| Critical alerts through silent mode | Yes, for emergency (priority 2) alerts on iPhone (`HOWL_CRITICAL` is `1`; set it to `0` to fall back to Time Sensitive) |
 
 Other Workers send over a service binding, with no token:
 
