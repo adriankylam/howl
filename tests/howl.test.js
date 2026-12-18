@@ -609,6 +609,24 @@ test('watches: line disruptions once each, in the commute window; rain soon once
   assert.equal(inWindow(cleanWatch({ line: { from2: '' } }).line, Date.parse('2026-12-18T06:00:00Z'), 'Australia/Melbourne'), false);
 });
 
+test('watches: leave now for Satchel trip bookings, once each', async () => {
+  const { runWatches } = await import('../src/watch.js');
+  await setup();
+  const NOW = Date.parse('2026-12-18T06:50:00Z'); // 5:50 pm Melbourne
+  await owner('/api/v1/settings', { method: 'PUT', body: { watch: { trips: { on: true } } } });
+  env.SATCHEL = { trips: async () => ({ ok: true, soon: [
+    { id: 's1', title: 'Dinner at Chin Chin', tripName: 'Weekend', place: 'Chin Chin', at: '2026-12-18T07:30:00Z', leaveBy: '2026-12-18T07:00:00Z', minutes: 25, by: 'transit', url: 'https://satchel.adrianlam.com/#/trips/t/plan' },
+    { id: 's2', title: 'Later thing', at: '2026-12-18T11:00:00Z', leaveBy: '2026-12-18T10:30:00Z', minutes: 20, by: 'transit' },
+  ] }) };
+  await runWatches(env, { now: NOW });
+  let msgs = (await owner('/api/v1/messages')).body.messages;
+  assert.deepEqual(msgs.map((m) => m.title), ['Leave by 6:00 pm: Dinner at Chin Chin']);
+  assert.equal(msgs[0].priority, 1);
+  await runWatches(env, { now: NOW + 5 * 60e3 });
+  assert.equal((await owner('/api/v1/messages')).body.messages.length, 1, 'once');
+  delete env.SATCHEL;
+});
+
 test('a second address only takes alerts', async () => {
   const { token } = await setup();
   const page = await handle(new Request('https://howl.lamaservers.com/'), env);

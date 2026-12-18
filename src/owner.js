@@ -438,7 +438,7 @@ export function makeOwnerApi() {
       };
       await setMeta(env.DB, 'settings', next);
       // A watch just turned on: wake the pager now so it starts checking.
-      if (next.watch.line.on || next.watch.rain.on) await wakePager(env, Date.now() + 2000).catch(() => {});
+      if (next.watch.line.on || next.watch.rain.on || (next.watch.trips && next.watch.trips.on)) await wakePager(env, Date.now() + 2000).catch(() => {});
       return json({ settings: next });
     },
 

@@ -128,6 +128,7 @@ export const DEFAULT_SETTINGS = {
   watch: {
     line: { on: false, days: [1, 2, 3, 4, 5], from: '06:30', to: '09:30', from2: '16:00', to2: '19:00', planned: false },
     rain: { on: false, days: [0, 1, 2, 3, 4, 5, 6], from: '07:00', to: '21:00', chance: 60 },
+    trips: { on: false, days: [0, 1, 2, 3, 4, 5, 6], from: '05:00', to: '23:00' },
   },
   // Email in. address: shown in Settings (defaults to the EMAIL_ADDRESS variable). The rest are
   // the main address's defaults; aliases each override them (see src/email.js).
@@ -142,6 +143,6 @@ export async function settings(db) {
   const w = s.watch || {};
   return {
     ...DEFAULT_SETTINGS, ...s, quiet: { ...DEFAULT_SETTINGS.quiet, ...(s.quiet || {}) }, email: { ...DEFAULT_SETTINGS.email, ...(s.email || {}) },
-    watch: { line: { ...DEFAULT_SETTINGS.watch.line, ...(w.line || {}) }, rain: { ...DEFAULT_SETTINGS.watch.rain, ...(w.rain || {}) } },
+    watch: { line: { ...DEFAULT_SETTINGS.watch.line, ...(w.line || {}) }, rain: { ...DEFAULT_SETTINGS.watch.rain, ...(w.rain || {}) }, trips: { ...DEFAULT_SETTINGS.watch.trips, ...(w.trips || {}) } },
   };
 }

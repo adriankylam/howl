@@ -38,7 +38,9 @@
   // Watches (src/watch.js): line disruptions come from adrianlam.com's HomeDepartures.headsUp()
   // (RPC only; the Transport Victoria key stays in adrianlam-com).
   "services": [
-    { "binding": "HOMEPAGE", "service": "adrianlam-com", "entrypoint": "HomeDepartures" }
+    { "binding": "HOMEPAGE", "service": "adrianlam-com", "entrypoint": "HomeDepartures" },
+    // Satchel trips (leave-now watch).
+    { "binding": "SATCHEL", "service": "satchel", "entrypoint": "ChowHome" }
   ],
   // Emergency repeats, the daily clean-up and the watches (no cron).
   "durable_objects": { "bindings": [{ "name": "PAGER", "class_name": "Pager" }] },
