@@ -130,3 +130,4 @@
 .hw .hw-app-edit .hw-inline > input[type=file] { flex: 1 1 10rem; }
 .hw .hw-app-edit .hw-token { box-sizing: border-box; max-width: 100%; overflow-wrap: anywhere; }
 .hw .hw-app-edit .hw-token .hw-more { min-width: 0; }
+.hw-sep { border: 0; border-top: 1px solid var(--mini-line, #e5e7eb); margin: 14px 0; }

@@ -87,7 +87,13 @@ an event its own URL, for example a quieter one for "Added NZB".
 - `src/send.js`: checks, history, delivery, emergency repeats, clean-up.
 - `src/apns.js`: Apple push with a .p8 key (plain `fetch`). `src/webpush.js`: browsers.
 - `src/pager.js`: one Durable Object whose alarm repeats emergencies and cleans up daily
-  (no cron).
+  (no cron), and runs the watches.
+- `src/watch.js`: **Watches** (Settings › Watches), alerts Howl sends by itself: Transport
+  Victoria line disruptions on the lines on adrianlam.com's Departures board, during the commute
+  hours you pick (each one once; "no service" and major delays as high priority; from
+  adrianlam.com's `HomeDepartures.headsUp()` over the `HOMEPAGE` service binding), and rain
+  starting within the hour in Fairfield (Open-Meteo 15-minute forecast, at most every 3 hours).
+  While a watch is on, the pager wakes every 10 minutes in its hours and every 30 outside them.
 - `public/assets/alerts.js` + `alerts.css`: the screens, also copied into Dogear.
 - `tools/sounds.py`: makes the sounds in `public/sounds/` (and Dogear's copies).
 

@@ -124,6 +124,11 @@ export const DEFAULT_SETTINGS = {
   quiet: { on: false, start: '22:00', end: '07:00', days: [0, 1, 2, 3, 4, 5, 6] },
   sound: 'howl',
   keep_days: 90,
+  // Watches (src/watch.js): line disruptions and rain soon, sent by Howl itself.
+  watch: {
+    line: { on: false, days: [1, 2, 3, 4, 5], from: '06:30', to: '09:30', from2: '16:00', to2: '19:00', planned: false },
+    rain: { on: false, days: [0, 1, 2, 3, 4, 5, 6], from: '07:00', to: '21:00', chance: 60 },
+  },
   // Email in. address: shown in Settings (defaults to the EMAIL_ADDRESS variable). The rest are
   // the main address's defaults; aliases each override them (see src/email.js).
   email: {
@@ -134,5 +139,9 @@ export const DEFAULT_SETTINGS = {
 
 export async function settings(db) {
   const s = await getMeta(db, 'settings', {});
-  return { ...DEFAULT_SETTINGS, ...s, quiet: { ...DEFAULT_SETTINGS.quiet, ...(s.quiet || {}) }, email: { ...DEFAULT_SETTINGS.email, ...(s.email || {}) } };
+  const w = s.watch || {};
+  return {
+    ...DEFAULT_SETTINGS, ...s, quiet: { ...DEFAULT_SETTINGS.quiet, ...(s.quiet || {}) }, email: { ...DEFAULT_SETTINGS.email, ...(s.email || {}) },
+    watch: { line: { ...DEFAULT_SETTINGS.watch.line, ...(w.line || {}) }, rain: { ...DEFAULT_SETTINGS.watch.rain, ...(w.rain || {}) } },
+  };
 }

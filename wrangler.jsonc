@@ -35,7 +35,12 @@
     { "name": "PAPI_LIMIT", "namespace_id": "5301", "simple": { "limit": 120, "period": 60 } },
     { "name": "API_LIMIT", "namespace_id": "5302", "simple": { "limit": 600, "period": 60 } }
   ],
-  // Emergency repeats and the daily clean-up (no cron).
+  // Watches (src/watch.js): line disruptions come from adrianlam.com's HomeDepartures.headsUp()
+  // (RPC only; the Transport Victoria key stays in adrianlam-com).
+  "services": [
+    { "binding": "HOMEPAGE", "service": "adrianlam-com", "entrypoint": "HomeDepartures" }
+  ],
+  // Emergency repeats, the daily clean-up and the watches (no cron).
   "durable_objects": { "bindings": [{ "name": "PAGER", "class_name": "Pager" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pager"] }],
   "observability": { "enabled": true }

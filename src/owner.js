@@ -6,6 +6,7 @@ import { router, json, error } from './lib/http.js';
 import { settings, setMeta, userKey, makeKey, sha256, people, forPerson, OWNER, DEFAULT_SETTINGS } from './db.js';
 import { SOUNDS, isSound } from './sounds.js';
 import { createMessage, readAttachment, acknowledge, deliver, wakePager, clearOnDevices, LIMITS } from './send.js';
+import { cleanWatch } from './watch.js';
 import { apnsReady, iconTag } from './apns.js';
 import { vapidKeys, PUSH_HOSTS } from './webpush.js';
 
@@ -433,8 +434,11 @@ export function makeOwnerApi() {
           days: Array.isArray(b.quiet.days) ? [...new Set(b.quiet.days.map(Number).filter((d) => d >= 0 && d <= 6))] : cur.quiet.days,
         } : cur.quiet,
         email: b.email ? emailSettings(b.email, cur.email) : cur.email,
+        watch: b.watch ? cleanWatch(b.watch, cur.watch) : cur.watch,
       };
       await setMeta(env.DB, 'settings', next);
+      // A watch just turned on: wake the pager now so it starts checking.
+      if (next.watch.line.on || next.watch.rain.on) await wakePager(env, Date.now() + 2000).catch(() => {});
       return json({ settings: next });
     },
 

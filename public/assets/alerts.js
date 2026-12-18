@@ -596,6 +596,7 @@ export function mountAlerts(el, opts) {
       return;
     }
     const s = ov.settings;
+    const w = s.watch || { line: { on: false, days: [1, 2, 3, 4, 5], from: '06:30', to: '09:30', from2: '16:00', to2: '19:00' }, rain: { on: false, days: [0, 1, 2, 3, 4, 5, 6], from: '07:00', to: '21:00', chance: 60 } };
     const sounds = Object.entries(ov.sounds);
     let zones = [];
     try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = [s.tz]; }
@@ -615,6 +616,20 @@ export function mountAlerts(el, opts) {
           <div class="hw-row"><label>From<input type="time" name="quiet_start" value="${esc(s.quiet.start)}"></label><label>Until<input type="time" name="quiet_end" value="${esc(s.quiet.end)}"></label></div>
           <fieldset class="hw-days"><legend>On</legend>${DAYS.map((d, i) => `<label class="hw-check"><input type="checkbox" name="day" value="${i}"${s.quiet.days.includes(i) ? ' checked' : ''}> ${d}</label>`).join('')}</fieldset>
           <label>Time zone<select name="tz">${zones.map((z) => `<option${z === s.tz ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select></label>
+        </section>
+        <section class="hw-card">
+          <h3>Watches</h3>
+          <p class="hw-muted">Alerts Howl sends by itself. It checks every 10 minutes during the hours you pick.</p>
+          <label class="hw-check"><input type="checkbox" name="wl_on"${w.line.on ? ' checked' : ''}> Line disruptions <span class="hw-muted">(Transport Victoria, for the lines on your Departures board)</span></label>
+          <div class="hw-row"><label>From<input type="time" name="wl_from" value="${esc(w.line.from)}"></label><label>Until<input type="time" name="wl_to" value="${esc(w.line.to)}"></label></div>
+          <div class="hw-row"><label>and from<input type="time" name="wl_from2" value="${esc(w.line.from2 || '')}"></label><label>Until<input type="time" name="wl_to2" value="${esc(w.line.to2 || '')}"></label></div>
+          <fieldset class="hw-days"><legend>On</legend>${DAYS.map((d, i) => `<label class="hw-check"><input type="checkbox" name="wl_day" value="${i}"${w.line.days.includes(i) ? ' checked' : ''}> ${d}</label>`).join('')}</fieldset>
+          <label class="hw-check"><input type="checkbox" name="wl_planned"${w.line.planned ? ' checked' : ''}> Also tell me about works starting later today</label>
+          <hr class="hw-sep">
+          <label class="hw-check"><input type="checkbox" name="wr_on"${w.rain.on ? ' checked' : ''}> Rain in the next hour <span class="hw-muted">(Fairfield, Open-Meteo; at most every 3 hours)</span></label>
+          <div class="hw-row"><label>From<input type="time" name="wr_from" value="${esc(w.rain.from)}"></label><label>Until<input type="time" name="wr_to" value="${esc(w.rain.to)}"></label></div>
+          <fieldset class="hw-days"><legend>On</legend>${DAYS.map((d, i) => `<label class="hw-check"><input type="checkbox" name="wr_day" value="${i}"${w.rain.days.includes(i) ? ' checked' : ''}> ${d}</label>`).join('')}</fieldset>
+          <label>Chance of rain at least<select name="wr_chance">${[40, 50, 60, 70, 80, 90].map((n) => `<option value="${n}"${w.rain.chance === n ? ' selected' : ''}>${n}%</option>`).join('')}</select></label>
         </section>
         <section class="hw-card">
           <h3>Alerts</h3>
@@ -852,6 +867,10 @@ export function mountAlerts(el, opts) {
         const b = {
           tz: f.get('tz'), sound: f.get('sound'), keep_days: Number(f.get('keep_days')),
           quiet: { on: f.get('quiet_on') === 'on', start: f.get('quiet_start'), end: f.get('quiet_end'), days: f.getAll('day').map(Number) },
+          watch: {
+            line: { on: f.get('wl_on') === 'on', from: f.get('wl_from'), to: f.get('wl_to'), from2: f.get('wl_from2') || '', to2: f.get('wl_to2') || '', days: f.getAll('wl_day').map(Number), planned: f.get('wl_planned') === 'on' },
+            rain: { on: f.get('wr_on') === 'on', from: f.get('wr_from'), to: f.get('wr_to'), days: f.getAll('wr_day').map(Number), chance: Number(f.get('wr_chance')) },
+          },
           email: {
             on: f.get('email_on') === 'on', address: String(f.get('email_address') || '').trim() || null, ...readEmailFields(f, 'm_'),
             aliases: $$('[data-alias]', form).map((d) => ({ name: String(f.get(`${d.dataset.alias}name`) || '').trim().toLowerCase(), on: f.get(`${d.dataset.alias}on`) === 'on', ...readEmailFields(f, d.dataset.alias) })).filter((a) => a.name),
