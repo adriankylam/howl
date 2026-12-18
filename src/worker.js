@@ -4,6 +4,7 @@
 //   /i/app/<app id>.<tag>.png   an app's icon picture, for the iPhone's notification (bypassed)
 //   /api/v1/*   the owner's API (Cloudflare Access), used by the web page
 //   anything else: static files from public/ (the web page, behind Access)
+// Hosts other than PUBLIC_URL's (howl.lamaservers.com) answer only the send paths and /i/.
 // Also:
 //   email()     Email Routing: mail to the Howl address becomes an alert (src/email.js)
 //   HowlApp     service binding entrypoint for Dogear: the owner's API without Access
@@ -41,9 +42,21 @@ function writeGuard(request, url) {
   return !type || /^application\/json\b/i.test(type);
 }
 
+// Other addresses for the same Worker (howl.lamaservers.com, for senders that Cloudflare's Bot
+// Fight Mode on adrianlam.com would challenge, such as GitHub Actions) only take alerts: the
+// token-checked send paths and pictures. The web page and owner API live on PUBLIC_URL alone.
+const SEND_PATH = /^\/1\/|^\/(gotify|ntfy)(\/|$)|^\/hook\/|^\/i\//;
+function sendOnlyHost(url, env) {
+  if (isLocal(url)) return false;
+  let home = 'howl.adrianlam.com';
+  try { home = new URL(env.PUBLIC_URL || 'https://howl.adrianlam.com').hostname; } catch { /* keep default */ }
+  return url.hostname !== home;
+}
+
 export async function handle(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (sendOnlyHost(url, env) && !SEND_PATH.test(path)) return error(404, 'not_found', 'This address only takes alerts');
 
   if (path.startsWith('/1/')) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { allow: 'GET, POST, OPTIONS' } });

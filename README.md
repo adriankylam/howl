@@ -109,6 +109,10 @@ D1 database `howl`. Free plan: Workers, D1, one SQLite Durable Object.
    .p8 file), `APNS_KEY_ID`, `APNS_TEAM_ID`.
 4. Email (optional): Email Routing > custom address (now `howl@lamaservers.com`, because
    adrianlam.com mail is Microsoft 365) > Send to a Worker > `howl`. Subaddressing on for `+`.
+5. Second address `howl.lamaservers.com` (custom domain on the same Worker): for senders that
+   Bot Fight Mode on adrianlam.com challenges, such as GitHub Actions (the TestFlight alerts in
+   Dogear, Satchel and Pedigree). It answers only the send paths (`/1/*`, `/hook/*`, `/ntfy`,
+   `/gotify`) and `/i/*`; the page and owner API are 404 there. No Access app needed.
 
 ## Develop
 

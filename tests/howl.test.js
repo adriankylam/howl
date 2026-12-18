@@ -608,3 +608,17 @@ test('watches: line disruptions once each, in the commute window; rain soon once
   assert.equal(inWindow(cleanWatch({}).line, Date.parse('2026-12-18T06:00:00Z'), 'Australia/Melbourne'), true, '5 pm Friday');
   assert.equal(inWindow(cleanWatch({ line: { from2: '' } }).line, Date.parse('2026-12-18T06:00:00Z'), 'Australia/Melbourne'), false);
 });
+
+test('a second address only takes alerts', async () => {
+  const { token } = await setup();
+  const page = await handle(new Request('https://howl.lamaservers.com/'), env);
+  assert.equal(page.status, 404);
+  const api = await handle(new Request('https://howl.lamaservers.com/api/v1/settings'), env);
+  assert.equal(api.status, 404);
+  const hook = await handle(new Request('https://howl.lamaservers.com/hook/nope', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"title":"x"}' }), env);
+  assert.equal(hook.status, 401);
+  const ok = await handle(new Request(`https://howl.lamaservers.com/hook/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"title":"Dogear build 1 is ready in TestFlight","message":"x"}' }), env, ctx);
+  assert.equal(ok.status, 200, await ok.clone().text());
+  const home = await handle(new Request('https://howl.adrianlam.com/'), env);
+  assert.equal(await home.text(), 'page');
+});
