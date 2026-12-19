@@ -330,6 +330,21 @@ test('email to an alias uses its settings', async () => {
   assert.equal(m7.rejected, 'Howl could not check who sent this email');
 });
 
+test('email: Cloudflare ARC-Authentication-Results at the top counts (SES-sent NAS mail)', async () => {
+  const { topAuthResults, senderVerified } = await import('../src/email.js');
+  const head = 'ARC-Seal: i=1; a=rsa-sha256; d=cloudflare-email.net; cv=none; b=x\r\n'
+    + 'ARC-Authentication-Results: i=1; mx.cloudflare.net;\r\n\tdkim=pass header.d=adrianlam.net header.s=abc header.b=x;\r\n\tdkim=pass header.d=amazonses.com header.s=def header.b=y;\r\n\tdmarc=pass header.from=adrianlam.net policy.dmarc=quarantine;\r\n\tspf=pass (mx.cloudflare.net: domain of x@ap-southeast-2.amazonses.com designates 1.2.3.4 as permitted sender) smtp.mailfrom=0108@ap-southeast-2.amazonses.com\r\n'
+    + 'Authentication-Results: fake; dkim=pass header.d=evil.test\r\n'
+    + 'From: adrian@adrianlam.net\r\n\r\nbody';
+  const r = topAuthResults(head);
+  assert.match(r, /^i=1; mx\.cloudflare\.net/);
+  assert.equal(senderVerified(r, 'adrian@adrianlam.net'), true);
+  assert.equal(senderVerified(r, 'eve@evil.test'), false);
+  // SES without Easy DKIM on the From domain: only amazonses.com passes, so it is still refused.
+  const noDkim = 'ARC-Authentication-Results: i=1; mx.cloudflare.net; dkim=pass header.d=amazonses.com; dmarc=fail header.from=adrianlam.net; spf=pass smtp.mailfrom=0108@ap-southeast-2.amazonses.com\r\n\r\n';
+  assert.equal(senderVerified(topAuthResults(noDkim), 'adrian@adrianlam.net'), false);
+});
+
 test('email senders: empty list = owner only, * = anyone', async () => {
   const { allowed, senderVerified } = await import('../src/email.js');
   assert.equal(allowed([], 'me@x.test', 'Me@x.test'), true);

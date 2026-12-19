@@ -99,14 +99,16 @@ export function allowed(list, from, ownerEmail = '') {
   return l.some((x) => x === '*' || from === x || (x.startsWith('@') && from.endsWith(x)));
 }
 
-// The first Authentication-Results header in the raw message: Cloudflare Email Routing adds
-// its own at the TOP, so one lower down could have been written by the sender (same rule as
-// Paws parcels mail).
+// The first Authentication-Results or ARC-Authentication-Results header in the raw message.
+// Cloudflare Email Routing records its SPF/DKIM/DMARC checks at the TOP of the message, and
+// it can do so in an ARC-Authentication-Results header ("i=1; mx.cloudflare.net; ...") rather
+// than a plain one, so both count; one lower down could have been written by the sender (same
+// rule as Paws parcels mail).
 export function topAuthResults(rawText) {
   const i = rawText.search(/\r?\n\r?\n/);
   const head = (i < 0 ? rawText : rawText.slice(0, i)).replace(/\r?\n[ \t]+/g, ' ');
-  const line = head.split(/\r?\n/).find((l) => /^authentication-results:/i.test(l));
-  return line ? line.replace(/^authentication-results:\s*/i, '') : '';
+  const line = head.split(/\r?\n/).find((l) => /^(arc-)?authentication-results:/i.test(l));
+  return line ? line.replace(/^(arc-)?authentication-results:\s*/i, '') : '';
 }
 
 // Accept the sender when SPF passed for their domain, or DKIM passed with their domain, or
