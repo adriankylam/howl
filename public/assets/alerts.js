@@ -1,8 +1,8 @@
 // Howl's screens: Alerts (history), Send, Apps, Devices and Settings. One file used by two
-// pages, so it imports nothing:
+// pages, so it imports nothing. Master copy: mini-apps-shared kit/client/alerts.js (change it
+// there and sync; Howl and Dogear hold copies):
 //   - howl.adrianlam.com (public/assets/app.js), talking to /api/v1 behind Access
-//   - Dogear's Alerts tab (dogear public/assets/alerts.js is a COPY of this file; copy it
-//     again after changing it here), talking to Dogear's /api/v1/alerts proxy
+//   - Dogear's Alerts tab, talking to Dogear's /api/v1/alerts proxy
 //
 //   const close = mountAlerts(el, {
 //     request: (method, path, body) => Promise<json>,  // path like '/messages?before=9'

@@ -74,6 +74,13 @@ export function router(routes, { prefix = '/api/' } = {}) {
 // cached(request, ctx, ttl, build, { cache, key }): serve a GET from the edge cache, or call
 // build() (returns a Response), store a copy for ttl seconds if it is a 200, and return it.
 // The key is the URL without its query string unless you pass one.
+/**
+ * @param {Request} request
+ * @param {{ waitUntil?: Function } | undefined} ctx
+ * @param {number} ttl seconds
+ * @param {() => Promise<Response> | Response} build
+ * @param {{ cache?: Cache, key?: string }} [options]
+ */
 export async function cached(request, ctx, ttl, build, { cache = globalThis.caches && globalThis.caches.default, key } = {}) {
   const url = new URL(request.url);
   const cacheKey = new Request(key || url.origin + url.pathname, { method: 'GET' });

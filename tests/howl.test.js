@@ -241,12 +241,14 @@ test('HowlSend (Kennel) and HowlApp (Dogear) entrypoints', async () => {
   const r2 = await sender.send({ app: 'Kennel', message: 'again' });
   assert.equal(r2.status, 1);
   const appEp = new HowlApp(ctx, env);
-  const res = await appEp.fetch(new Request('https://howl/api/v1/overview'));
+  const res = await appEp.fetch(new Request('https://howl/api/v1/overview', { headers: { 'x-howl-owner': '1' } }));
   const o = await res.json();
   assert.equal(o.apps.filter((a) => a.name === 'Kennel').length, 1);
   assert.equal(o.apps.find((a) => a.name === 'Kennel').system, true);
-  const tok = await appEp.fetch(new Request(`https://howl/api/v1/apps/${o.apps.find((a) => a.name === 'Kennel').id}/token`, { method: 'POST' }));
+  const tok = await appEp.fetch(new Request(`https://howl/api/v1/apps/${o.apps.find((a) => a.name === 'Kennel').id}/token`, { method: 'POST', headers: { 'x-howl-owner': '1' } }));
   assert.equal(tok.status, 400);
+  // Nobody named: refused, not treated as the owner.
+  assert.equal((await appEp.fetch(new Request('https://howl/api/v1/overview'))).status, 403);
 });
 
 test('email address options and text', () => {

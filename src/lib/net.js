@@ -84,6 +84,11 @@ function retryAfterSecs(res) {
 // safeFetch(url, { accept, userAgent, headers, etag, lastModified, raw, limits, cf, fetchFn }) ->
 //   { status, url, notModified, text, etag, lastModified, permanentUrl, contentType }
 // permanentUrl is set when every redirect was permanent (301/308), so the caller can move the feed.
+/**
+ * @param {string | URL} url
+ * @param {{ etag?: string | null, lastModified?: string | null, accept?: string, userAgent?: string, headers?: Record<string, string>,
+ *   cf?: object, fetchFn?: Function, limits?: { timeoutMs?: number, maxBytes?: number, maxRedirects?: number }, raw?: boolean }} [options]
+ */
 export async function safeFetch(url, { etag, lastModified, accept, userAgent = USER_AGENT, headers: extra = {}, cf, fetchFn = fetch, limits: own = {}, raw = false } = {}) {
   const limits = { ...LIMITS, ...own };
   let current = checkUrl(url);

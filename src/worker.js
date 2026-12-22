@@ -107,6 +107,8 @@ export class HowlApp extends WorkerEntrypoint {
     // Someone other than the owner, signed in to Dogear: Dogear names them by email. They
     // reach only their own alerts, devices and key.
     const email = (request.headers.get('x-howl-person') || '').trim().toLowerCase();
+    // The owner is named too (x-howl-owner): a call that names nobody is refused, not trusted.
+    if (!email && request.headers.get('x-howl-owner') !== '1') return error(403, 'no_identity', 'Say who is asking');
     if (!email) return (await owner(request, this.env, this.ctx)) || error(404, 'not_found', 'Not found');
     const person = await this.env.DB.prepare('SELECT * FROM people WHERE email = ?').bind(email).first();
     if (!person) return error(403, 'not_added', `Howl alerts aren't set up for ${email} yet. Ask Adrian to add you under Devices > People.`);
