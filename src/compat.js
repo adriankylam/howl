@@ -13,6 +13,7 @@
 // Every way takes ?user= (a user or group key; default you), ?device=, ?sound=, ?priority=
 // (Howl's -2 to 2) and ?title= in the address, to override what the app sends.
 import { json } from './lib/http.js';
+import { safeFetch } from './lib/net.js';
 import { appForToken, createMessage, sniffImage, LIMITS } from './send.js';
 import { fromWebhook, fromJson, parseJsonText, tidyJsonFields } from './readable.js';
 
@@ -97,14 +98,12 @@ async function readBody(req, raw = false) {
 }
 
 // A picture from a link (ntfy's Attach), if it is one and small enough.
-async function fetchPicture(link, fetchFn = fetch) {
+async function fetchPicture(link) {
   if (!httpUrl(link) || !/^https:/i.test(link)) return null;
   try {
-    const res = await fetchFn(link, { redirect: 'follow', signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return null;
-    const bytes = new Uint8Array(await res.arrayBuffer());
+    const { body: bytes } = await safeFetch(link, { raw: true, accept: 'image/*', userAgent: 'Howl/1.0', limits: { maxBytes: LIMITS.attachment, timeoutMs: 8000 } });
     const type = sniffImage(bytes);
-    return type && bytes.length <= LIMITS.attachment ? { bytes, type } : null;
+    return type ? { bytes, type } : null;
   } catch { return null; }
 }
 

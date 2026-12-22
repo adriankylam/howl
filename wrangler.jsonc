@@ -5,7 +5,7 @@
   "name": "howl",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-09",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // Custom domain howl.adrianlam.com is added in the dashboard (see the routes gotcha in
   // the app kit README): no *.workers.dev or preview URLs.
   "workers_dev": false,

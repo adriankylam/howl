@@ -16,6 +16,7 @@
 // Who may send: the alias's or main address's sender list; an empty list means the owner
 // (ALLOWED_EMAIL) only, and * means anyone. The sender must also pass Cloudflare's own SPF
 // or DKIM check for their domain (senderVerified), so a forged From is turned away.
+import { topAuthResults, senderVerified } from './lib/mailauth.js';
 import PostalMime from 'postal-mime';
 import { settings, userKey } from './db.js';
 import { createMessage, sniffImage, LIMITS } from './send.js';
@@ -97,32 +98,6 @@ export function allowed(list, from, ownerEmail = '') {
   const l = (list || []).map((x) => String(x).toLowerCase());
   if (!l.length) return !!ownerEmail && from === String(ownerEmail).trim().toLowerCase();
   return l.some((x) => x === '*' || from === x || (x.startsWith('@') && from.endsWith(x)));
-}
-
-// The first Authentication-Results or ARC-Authentication-Results header in the raw message.
-// Cloudflare Email Routing records its SPF/DKIM/DMARC checks at the TOP of the message, and
-// it can do so in an ARC-Authentication-Results header ("i=1; mx.cloudflare.net; ...") rather
-// than a plain one, so both count; one lower down could have been written by the sender (same
-// rule as Paws parcels mail).
-export function topAuthResults(rawText) {
-  const i = rawText.search(/\r?\n\r?\n/);
-  const head = (i < 0 ? rawText : rawText.slice(0, i)).replace(/\r?\n[ \t]+/g, ' ');
-  const line = head.split(/\r?\n/).find((l) => /^(arc-)?authentication-results:/i.test(l));
-  return line ? line.replace(/^(arc-)?authentication-results:\s*/i, '') : '';
-}
-
-// Accept the sender when SPF passed for their domain, or DKIM passed with their domain, or
-// DMARC passed for it.
-export function senderVerified(results, from) {
-  const domain = String(from || '').split('@')[1]?.toLowerCase();
-  if (!domain || !results) return false;
-  const r = String(results).toLowerCase();
-  const ok = (d) => d === domain || domain.endsWith(`.${d}`);
-  if ([...r.matchAll(/dkim=pass[^;]*?header\.(?:d|i)=@?([a-z0-9.-]+)/g)].some((x) => ok(x[1]))) return true;
-  const spf = /spf=pass[^;]*?smtp\.mailfrom=(?:[^@;\s]*@)?([a-z0-9.-]+)/.exec(r);
-  if (spf && (spf[1] === domain || spf[1].endsWith(`.${domain}`))) return true;
-  const dmarc = /dmarc=pass[^;]*?header\.from=([a-z0-9.-]+)/.exec(r);
-  return !!dmarc && dmarc[1] === domain;
 }
 
 export async function handleEmail(message, env, ctx) {

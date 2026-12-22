@@ -19,27 +19,15 @@ import { publicApi } from './papi.js';
 import { makeOwnerApi, attachmentResponse, appIconResponse, systemApp } from './owner.js';
 import { createMessage, readAttachment } from './send.js';
 import { handleEmail } from './email.js';
+import { isLocal, ownPage, limited, limitedByAddress } from './lib/web.js';
 
 const owner = makeOwnerApi();
-
-function isLocal(url) { return url.hostname === 'localhost' || url.hostname === '127.0.0.1'; }
 
 async function schemaOr503(env) {
   try { await ensureSchema(env.DB); return null; } catch (err) {
     console.error('schema', err && err.stack || err);
     return error(503, 'db_unavailable', 'Howl\'s database is not ready');
   }
-}
-
-// Writes from the web page: same origin, a custom header, JSON.
-function writeGuard(request, url) {
-  const origin = request.headers.get('origin');
-  const site = request.headers.get('sec-fetch-site');
-  if (origin && origin !== url.origin) return false;
-  if (!origin && site && site !== 'same-origin') return false;
-  if (request.headers.get('x-howl') !== '1') return false;
-  const type = request.headers.get('content-type');
-  return !type || /^application\/json\b/i.test(type);
 }
 
 // Other addresses for the same Worker (howl.lamaservers.com, for senders that Cloudflare's Bot
@@ -57,6 +45,12 @@ export async function handle(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (sendOnlyHost(url, env) && !SEND_PATH.test(path)) return error(404, 'not_found', 'This address only takes alerts');
+
+  // Tokens and picture links are looked up in the database: count tries by address first.
+  if (SEND_PATH.test(path) && request.method !== 'OPTIONS') {
+    const busy = await limitedByAddress(env.API_LIMIT, request);
+    if (busy) return busy;
+  }
 
   if (path.startsWith('/1/')) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { allow: 'GET, POST, OPTIONS' } });
@@ -94,11 +88,9 @@ export async function handle(request, env, ctx) {
   }
   const write = !['GET', 'HEAD'].includes(request.method);
   if (who === 'service' && (write || !/^\/api\/v1\/(health|pending)$/.test(path))) return error(403, 'read_only', 'This token can only read health');
-  if (write && !writeGuard(request, url)) return error(403, 'cross_site', 'Changes must come from the Howl page');
-  if (env.API_LIMIT) {
-    const { success } = await env.API_LIMIT.limit({ key: `web:${who}` });
-    if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
-  }
+  if (write && !ownPage(request, url, 'x-howl')) return error(403, 'cross_site', 'Changes must come from the Howl page');
+  const slow = await limited(env.API_LIMIT, `web:${who}`);
+  if (slow) return slow;
   const fail = await schemaOr503(env);
   if (fail) return fail;
   return (await owner(request, env, ctx)) || error(404, 'not_found', 'Not found');
